@@ -1,0 +1,7 @@
+node_modules/
+.cloudflare/
+.wrangler/
+.dev.vars
+.farm-token
+.farm-secrets
+src/generated/

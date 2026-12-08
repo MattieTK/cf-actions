@@ -1,0 +1,13 @@
+{
+ "note": "Plain `vitest run` (4.1.11 for the synthetic suites, Hono's own 5.0.1 for Hono) in a node:22-slim container pinned to N cores with --cpuset-cpus, on an Apple-silicon Mac. See bench/baseline.sh. durationS is Vitest's reported duration; wallS includes starting Vitest.",
+ "recordedAt": "2026-12-08",
+ "rows": [
+  { "suite": "cpu", "files": 96, "cores": 2, "args": "", "durationS": 86.88, "wallS": 91.75 },
+  { "suite": "cpu", "files": 96, "cores": 2, "args": "--maxWorkers=2", "durationS": 44.52, "wallS": 48.62 },
+  { "suite": "cpu", "files": 96, "cores": 4, "args": "", "durationS": 30.24, "wallS": 32.77 },
+  { "suite": "io", "files": 96, "cores": 2, "args": "", "durationS": 105.69, "wallS": 109.06 },
+  { "suite": "io", "files": 96, "cores": 4, "args": "", "durationS": 35.21, "wallS": 37.56 },
+  { "suite": "hono-compatible", "files": 87, "cores": 2, "args": "--project main --coverage.enabled=false", "durationS": 14.93, "wallS": 15.47 },
+  { "suite": "hono-compatible", "files": 87, "cores": 4, "args": "--project main --coverage.enabled=false", "durationS": 5.46, "wallS": 5.85 }
+ ]
+}
