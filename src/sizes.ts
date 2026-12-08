@@ -1,6 +1,7 @@
 /**
  * Machine sizes a workflow can ask for with `runs-on`. Cloudflare fixes the instance type per
- * container class, so each size maps to its own Durable Object binding (see wrangler.jsonc).
+ * container class, so each size maps to its own Durable Object binding (see cloudflare.config.ts
+ * and wrangler.jsonc).
  */
 export type SizeLabel = "cf-1cpu" | "cf-2cpu" | "cf-4cpu";
 

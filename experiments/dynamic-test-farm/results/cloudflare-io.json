@@ -1,0 +1,56 @@
+{
+ "farm": "cf-actions-test-farm-experiment",
+ "recordedAt": "2026-12-08T05:50:04.347Z",
+ "rows": [
+  {
+   "suite": "io",
+   "files": 96,
+   "shards": 96,
+   "via": "worker",
+   "transport": "run",
+   "tests": {
+    "passed": 384,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 31,
+   "farmMs": 1211,
+   "totalMs": 1242,
+   "uploadKiB": 127,
+   "sumShardMs": 98539,
+   "maxShardMs": 1034,
+   "reusedShards": 0,
+   "isolates": 9,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 81.4
+  },
+  {
+   "suite": "io",
+   "files": 96,
+   "shards": 96,
+   "via": "do",
+   "transport": "run",
+   "tests": {
+    "passed": 384,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 29,
+   "farmMs": 1541,
+   "totalMs": 1569,
+   "uploadKiB": 127,
+   "sumShardMs": 98784,
+   "maxShardMs": 1064,
+   "reusedShards": 0,
+   "isolates": 87,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 64.1
+  }
+ ]
+}

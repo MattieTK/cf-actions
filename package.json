@@ -7,8 +7,10 @@
   "type": "module",
   "packageManager": "pnpm@10.33.0",
   "scripts": {
+    "quickstart": "node scripts/quickstart.mjs",
     "dev": "cf dev",
     "deploy": "cf deploy",
+    "deploy:wrangler": "wrangler deploy",
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit",
     "test": "vitest run",

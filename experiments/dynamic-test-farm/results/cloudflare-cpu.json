@@ -1,0 +1,231 @@
+{
+ "farm": "cf-actions-test-farm-experiment",
+ "recordedAt": "2026-12-08T05:49:51.519Z",
+ "rows": [
+  {
+   "suite": "cpu",
+   "files": 8,
+   "shards": 8,
+   "via": "worker",
+   "transport": "run",
+   "tests": {
+    "passed": 32,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 9,
+   "farmMs": 2263,
+   "totalMs": 2272,
+   "uploadKiB": 11,
+   "sumShardMs": 12388,
+   "maxShardMs": 2009,
+   "reusedShards": 0,
+   "isolates": 1,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 5.5
+  },
+  {
+   "suite": "cpu",
+   "files": 8,
+   "shards": 8,
+   "via": "do",
+   "transport": "batch",
+   "tests": {
+    "passed": 32,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 11,
+   "farmMs": 1929,
+   "totalMs": 1940,
+   "uploadKiB": 11,
+   "sumShardMs": 10088,
+   "maxShardMs": 1457,
+   "reusedShards": 0,
+   "isolates": 8,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 5.2
+  },
+  {
+   "suite": "cpu",
+   "files": 8,
+   "shards": 8,
+   "via": "do",
+   "transport": "run",
+   "tests": {
+    "passed": 32,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 10,
+   "farmMs": 1584,
+   "totalMs": 1594,
+   "uploadKiB": 11,
+   "sumShardMs": 9336,
+   "maxShardMs": 1248,
+   "reusedShards": 0,
+   "isolates": 8,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 5.9
+  },
+  {
+   "suite": "cpu",
+   "files": 32,
+   "shards": 32,
+   "via": "worker",
+   "transport": "run",
+   "tests": {
+    "passed": 128,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 17,
+   "farmMs": 2192,
+   "totalMs": 2209,
+   "uploadKiB": 42,
+   "sumShardMs": 51251,
+   "maxShardMs": 2026,
+   "reusedShards": 0,
+   "isolates": 2,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 23.4
+  },
+  {
+   "suite": "cpu",
+   "files": 32,
+   "shards": 32,
+   "via": "do",
+   "transport": "batch",
+   "tests": {
+    "passed": 128,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 18,
+   "farmMs": 2714,
+   "totalMs": 2732,
+   "uploadKiB": 42,
+   "sumShardMs": 39109,
+   "maxShardMs": 1610,
+   "reusedShards": 0,
+   "isolates": 31,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 14.4
+  },
+  {
+   "suite": "cpu",
+   "files": 32,
+   "shards": 32,
+   "via": "do",
+   "transport": "run",
+   "tests": {
+    "passed": 128,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 18,
+   "farmMs": 1957,
+   "totalMs": 1974,
+   "uploadKiB": 42,
+   "sumShardMs": 39409,
+   "maxShardMs": 1541,
+   "reusedShards": 0,
+   "isolates": 32,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 20.1
+  },
+  {
+   "suite": "cpu",
+   "files": 96,
+   "shards": 96,
+   "via": "worker",
+   "transport": "run",
+   "tests": {
+    "passed": 384,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 32,
+   "farmMs": 1688,
+   "totalMs": 1719,
+   "uploadKiB": 127,
+   "sumShardMs": 115045,
+   "maxShardMs": 1525,
+   "reusedShards": 0,
+   "isolates": 9,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 68.2
+  },
+  {
+   "suite": "cpu",
+   "files": 96,
+   "shards": 96,
+   "via": "do",
+   "transport": "batch",
+   "tests": {
+    "passed": 384,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 31,
+   "farmMs": 4563,
+   "totalMs": 4593,
+   "uploadKiB": 127,
+   "sumShardMs": 127699,
+   "maxShardMs": 1751,
+   "reusedShards": 0,
+   "isolates": 92,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 28
+  },
+  {
+   "suite": "cpu",
+   "files": 96,
+   "shards": 96,
+   "via": "do",
+   "transport": "run",
+   "tests": {
+    "passed": 384,
+    "failed": 0,
+    "skipped": 0
+   },
+   "brokenFiles": 0,
+   "bundleMs": 30,
+   "farmMs": 2116,
+   "totalMs": 2146,
+   "uploadKiB": 127,
+   "sumShardMs": 115425,
+   "maxShardMs": 1721,
+   "reusedShards": 0,
+   "isolates": 86,
+   "colos": [
+    "LHR"
+   ],
+   "speedup": 54.5
+  }
+ ]
+}

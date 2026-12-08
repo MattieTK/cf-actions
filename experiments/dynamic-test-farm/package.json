@@ -1,0 +1,32 @@
+{
+  "name": "dynamic-test-farm",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Experiment: run test files in Cloudflare Dynamic Workers to parallelise a test suite",
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "build:harness": "node cli/build-harness.mjs",
+    "dev": "node cli/build-harness.mjs && cf dev",
+    "deploy": "node cli/build-harness.mjs && cf deploy",
+    "farm": "node cli/run.mjs",
+    "bench": "node bench/bench.mjs"
+  },
+  "devDependencies": {
+    "@vitest/expect": "4.1.11",
+    "@vitest/runner": "4.1.11",
+    "@vitest/spy": "4.1.11",
+    "cf": "1.0.0-beta.14",
+    "chai": "6.3.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "vitest": "4.1.11",
+    "wrangler": "4.149.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ]
+  }
+}

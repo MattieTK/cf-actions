@@ -6,7 +6,7 @@ import { constantTimeEqualStrings } from "./crypto";
  */
 export function requireAdmin(request: Request, adminToken: string | undefined): Response | null {
 	if (!adminToken) {
-		return new Response("ADMIN_TOKEN is not configured. Upload it with `cf deploy --secrets-file <file>`.", {
+		return new Response("ADMIN_TOKEN is not configured. Deploy once with `--secrets-file <file>` (cf or Wrangler).", {
 			status: 503,
 		});
 	}

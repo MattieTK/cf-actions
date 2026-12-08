@@ -31,7 +31,16 @@ function docker(args: string[], env: Record<string, string> = {}) {
 	return { status: result.status, args: result.stdout.split("\n").filter(Boolean), stderr: result.stderr };
 }
 
-describe("docker wrapper", () => {
+// The wrapper runs under Ubuntu's bash 5. Before 4.4, bash treats an empty array as unset under
+// `set -u`, so the bash 3.2 that macOS ships cannot run it. Install a newer bash to run these.
+const [bashMajor = 0, bashMinor = 0] = (
+	/version (\d+)\.(\d+)/.exec(spawnSync("bash", ["--version"], { encoding: "utf8" }).stdout ?? "") ?? []
+)
+	.slice(1)
+	.map(Number);
+const bashTooOld = bashMajor < 4 || (bashMajor === 4 && bashMinor < 4);
+
+describe.skipIf(bashTooOld)("docker wrapper", () => {
 	it("turns job network creation and removal into no-ops", () => {
 		expect(docker(["network", "create", "--label", "abc", "github_network_123"]).args).toEqual(["github_network_123"]);
 		expect(docker(["network", "rm", "github_network_123"]).args).toEqual(["github_network_123"]);

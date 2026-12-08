@@ -59,20 +59,46 @@ You need a Cloudflare account on the Workers Paid plan, which Containers require
 
 ### 1. Deploy the Worker
 
-The project is configured for [`cf`](https://github.com/cloudflare/cf), the Cloudflare CLI, through [`cloudflare.config.ts`](cloudflare.config.ts). `cf` is a dev dependency, so `pnpm cf` runs the pinned version. Deploying builds the container image locally, so Docker must be running.
+You also need Node.js 22 or newer, pnpm, and Docker running, because deploying builds the container image locally.
 
 ```bash
 pnpm install
 ```
 
+Log in with [`cf`](https://github.com/cloudflare/cf), the Cloudflare CLI, or with Wrangler. Both are dev dependencies, so `pnpm cf` and `pnpm wrangler` run the pinned versions:
+
 ```bash
 pnpm cf auth login
 ```
 
-Create a secrets file. It is ignored by git. Generate each value with `openssl rand -hex 32`:
+```bash
+pnpm wrangler login
+```
+
+Then deploy with the tool you logged in with:
+
+```bash
+pnpm quickstart
+```
+
+```bash
+pnpm quickstart --wrangler
+```
+
+`pnpm quickstart` checks Docker and your login, creates the two secrets, deploys, waits for the Worker to answer and prints the next steps. It is safe to run again: it never replaces the secrets of a Worker that already has them. `pnpm quickstart --check` only checks, and `--account <id>` chooses the Cloudflare account if you can reach more than one.
+
+The secrets go in `.cf-actions-secrets`, which git ignores. Keep a copy somewhere safe:
 
 - `ADMIN_TOKEN` is the password for the setup and status pages.
 - `ENCRYPTION_KEY` encrypts the GitHub App's private key at rest. Do not change it after setup, or the stored key can no longer be read.
+
+#### cf or Wrangler
+
+The project has a configuration for each: [`cloudflare.config.ts`](cloudflare.config.ts) for `cf` and [`wrangler.jsonc`](wrangler.jsonc) for Wrangler. They describe the same Worker, and a test fails if they drift apart. Use whichever your team already uses, and keep to it for a given Worker, because each tool tracks Durable Object migrations in its own way.
+
+#### Deploying by hand
+
+Create the secrets file, generating each value with `openssl rand -hex 32`:
 
 ```bash
 printf 'ADMIN_TOKEN=%s\nENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .cf-actions-secrets
@@ -84,9 +110,13 @@ Deploy, uploading the secrets with the first version. Set `CLOUDFLARE_ACCOUNT_ID
 CLOUDFLARE_ACCOUNT_ID=<account-id> pnpm cf deploy --secrets-file .cf-actions-secrets
 ```
 
-Later deploys keep the existing secrets, so `pnpm cf deploy` is enough.
+```bash
+CLOUDFLARE_ACCOUNT_ID=<account-id> pnpm wrangler deploy --secrets-file .cf-actions-secrets
+```
 
-To deploy on every push instead, connect the repository with Workers Builds, either in the dashboard or with `cf builds triggers create`, and set its deploy command to `pnpm cf deploy`.
+Later deploys keep the existing secrets, so `pnpm cf deploy` or `pnpm wrangler deploy` is enough.
+
+To deploy on every push instead, connect the repository with Workers Builds, either in the dashboard or with `cf builds triggers create`, and set its deploy command to `pnpm cf deploy` or `pnpm wrangler deploy`.
 
 ### 2. Create the GitHub App
 
@@ -123,13 +153,28 @@ To switch a repository between Cloudflare and GitHub without editing workflows, 
 
 ## For coding agents
 
-[`skills/writing-cf-actions-workflows`](skills/writing-cf-actions-workflows/SKILL.md) is an agent skill that teaches coding agents to write workflows for these runners: the labels, which jobs to leave on GitHub, and the Docker networking rules. To make it available to Claude Code in every project, link it into your skills folder:
+Two agent skills ship with the project:
 
-```bash
-ln -s "$PWD/skills/writing-cf-actions-workflows" ~/.claude/skills/writing-cf-actions-workflows
+- [`adopting-cf-actions`](skills/adopting-cf-actions/SKILL.md) takes an agent through the whole install: checking that a repository suits these runners, deploying with `cf` or Wrangler, the GitHub App, the smoke test, moving jobs, and what to check when a job never starts.
+- [`writing-cf-actions-workflows`](skills/writing-cf-actions-workflows/SKILL.md) teaches an agent to write workflows for these runners: the labels, which jobs to leave on GitHub, and the Docker networking rules.
+
+In Claude Code, install both as a plugin:
+
+```
+/plugin install cf-actions --marketplace MattieTK/cf-actions
 ```
 
-Agents that read the cross-tool `~/.agents/skills/` folder can use the same link there.
+For other agents, the [`skills`](https://github.com/vercel-labs/skills) CLI copies them into the agent's skills folder:
+
+```bash
+npx skills add MattieTK/cf-actions
+```
+
+Or link them by hand from a clone:
+
+```bash
+ln -s "$PWD"/skills/* ~/.claude/skills/
+```
 
 ## Docker in jobs
 
@@ -144,7 +189,7 @@ Set `CF_DOCKER_HOST_NETWORK=0` in a step's environment to bypass the wrapper.
 
 ## Configuration
 
-Set these in `env` in [`cloudflare.config.ts`](cloudflare.config.ts):
+Set these in `env` in [`cloudflare.config.ts`](cloudflare.config.ts) and in `vars` in [`wrangler.jsonc`](wrangler.jsonc). Change both files, whichever tool you deploy with, so the parity test keeps passing:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -154,7 +199,7 @@ Set these in `env` in [`cloudflare.config.ts`](cloudflare.config.ts):
 | `MAX_JOB_MINUTES` | `360` | Hard limit on a container's lifetime. |
 | `RUNNER_GROUP_ID` | `1` | Runner group for organisation runners. By default the group only serves private repos. |
 
-Concurrency per size is limited by `maxInstances` on each container in `cloudflare.config.ts` (10 by default). When every instance of a size is busy, extra jobs wait in GitHub's queue while the backstop retries their launch. Retries back off from 1 minute to 15 minutes and stop after 3 hours, at which point the status page shows the launch as failed and the job stays queued until GitHub's own 24-hour timeout or until you cancel it.
+Concurrency per size is limited by `maxInstances` on each container in `cloudflare.config.ts`, and `max_instances` in `wrangler.jsonc` (10 by default). When every instance of a size is busy, extra jobs wait in GitHub's queue while the backstop retries their launch. Retries back off from 1 minute to 15 minutes and stop after 3 hours, at which point the status page shows the launch as failed and the job stays queued until GitHub's own 24-hour timeout or until you cancel it.
 
 ## Security
 
@@ -166,7 +211,7 @@ Concurrency per size is limited by `maxInstances` on each container in `cloudfla
 ## Updating
 
 - **Runner version.** GitHub refuses runners more than 30 days out of date. The runner updates itself at start-up when it is behind, which makes jobs start more slowly. Bump `RUNNER_VERSION` and `RUNNER_SHA256` in `container/Dockerfile` and redeploy to keep start-up fast.
-- **Deploys and running jobs.** Each container's `rollout.activeGracePeriod` is set so that a deploy does not replace containers that are mid-job. For Worker-only changes, `pnpm cf deploy --containers-rollout=none` skips the image rollout entirely.
+- **Deploys and running jobs.** Each container's rollout grace period is set so that a deploy does not replace containers that are mid-job. For Worker-only changes, `--containers-rollout=none` on either tool's `deploy` skips the image rollout entirely.
 
 ## Tested on Cloudflare
 
@@ -182,12 +227,14 @@ Checked against a live deployment on 12 October 2026, with workflows kept in a s
 ## Known unknowns
 
 - **`cf` is in beta.** Its commands and the `cloudflare.config.ts` format can still change before the stable release.
+- **A Wrangler deploy of the current code.** `wrangler.jsonc` is the configuration this project deployed with until 11 October 2026, and `wrangler deploy --dry-run` builds it cleanly, but the live deployment has used `cf` since.
+- **Switching a deployed Worker between `cf` and Wrangler.** Not tried. Each tool records Durable Object migrations differently.
 - **Rollout grace period beyond 20 minutes.** That the platform keeps a mid-job container for the full 6-hour `rollout.activeGracePeriod`.
 - **Relaunch after a late approval, end to end.** The relaunch logic is unit tested and follows the webhook order observed above, but required reviewers need a paid GitHub plan on private repositories, so it has not yet run on a real approval-gated job.
 
 ## Development
 
-`pnpm test` runs two Vitest projects. The `unit` project tests the pure logic and the docker wrapper in Node. The `workers` project tests the ledger and App registry Durable Objects against real SQLite in the Workers runtime. It uses its own small Wrangler config in `test/workers/`, because the Vitest integration still reads Wrangler configuration. `pnpm typecheck` regenerates the Worker types with `cf workers types` first.
+`pnpm test` runs two Vitest projects. The `unit` project tests the pure logic, the docker wrapper, the `quickstart` script's decisions and that the two deploy configurations match, all in Node. The docker wrapper tests need bash 4.4 or newer, so they are skipped under the bash 3.2 that macOS ships. The `workers` project tests the ledger and App registry Durable Objects against real SQLite in the Workers runtime. It uses its own small Wrangler config in `test/workers/`, because the Vitest integration still reads Wrangler configuration. `pnpm typecheck` regenerates the Worker types with `cf workers types` first.
 
 ```bash
 pnpm test
@@ -200,5 +247,9 @@ pnpm typecheck
 ```bash
 docker build --platform linux/amd64 -t cf-actions-runner:dev container
 ```
+
+## Experiments
+
+[`experiments/dynamic-test-farm`](experiments/dynamic-test-farm/README.md) asks whether a job could run each test file in its own [Dynamic Worker](https://developers.cloudflare.com/dynamic-workers/) instead of sharing a container's few cores. Measured on Cloudflare, 96 test files that take 87 seconds with Vitest on 2 cores finished in under 2 seconds, and Hono's suite ran 80% of its files unmodified. It costs more per run than the container, and only tests that can run in the Workers runtime qualify. It is a prototype with its measurements, not part of cf-actions.
 
 The design and the reasoning behind it are in [`docs/superpowers/specs/2026-10-11-cf-actions-design.md`](docs/superpowers/specs/2026-10-11-cf-actions-design.md).
