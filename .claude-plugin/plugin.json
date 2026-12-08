@@ -1,0 +1,9 @@
+{
+  "name": "cf-actions",
+  "description": "Skills for running GitHub Actions jobs on Cloudflare with cf-actions: adopting it, and writing workflows for its runners.",
+  "version": "0.1.0",
+  "author": { "name": "MattieTK" },
+  "homepage": "https://github.com/MattieTK/cf-actions",
+  "repository": "https://github.com/MattieTK/cf-actions",
+  "license": "MIT"
+}

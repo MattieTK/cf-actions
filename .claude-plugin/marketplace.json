@@ -1,0 +1,14 @@
+{
+  "name": "cf-actions",
+  "description": "Agent skills for cf-actions, which runs GitHub Actions jobs on Cloudflare Containers.",
+  "owner": {
+    "name": "MattieTK"
+  },
+  "plugins": [
+    {
+      "name": "cf-actions",
+      "source": "./",
+      "description": "Skills for running GitHub Actions jobs on Cloudflare with cf-actions: adopting it, and writing workflows for its runners."
+    }
+  ]
+}
