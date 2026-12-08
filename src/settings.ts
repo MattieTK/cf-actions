@@ -1,4 +1,4 @@
-/** Operator settings, parsed from the `vars` in wrangler.jsonc. */
+/** Operator settings, parsed from `env` in cloudflare.config.ts (`vars` in wrangler.jsonc). */
 export interface Settings {
 	/** Lower-cased owner logins. Empty means any owner the App is installed on. */
 	readonly allowedOwners: ReadonlySet<string>;
