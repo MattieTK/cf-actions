@@ -181,7 +181,6 @@ Checked against a live deployment on 12 October 2026, with workflows kept in a s
 
 ## Known unknowns
 
-- **`cf` is in beta.** Its commands and the `cloudflare.config.ts` format can still change before the stable release.
 - **Rollout grace period beyond 20 minutes.** That the platform keeps a mid-job container for the full 6-hour `rollout.activeGracePeriod`.
 - **Relaunch after a late approval, end to end.** The relaunch logic is unit tested and follows the webhook order observed above, but required reviewers need a paid GitHub plan on private repositories, so it has not yet run on a real approval-gated job.
 
