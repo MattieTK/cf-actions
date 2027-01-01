@@ -25,7 +25,7 @@ It is not worth it when:
 - **A job needs more than 4 vCPU / 12 GiB / 20 GB disk, or arm64.** `cf-4cpu` is the largest size here, and Cloudflare Containers are amd64 only.
 - **A job depends heavily on tools preinstalled on `ubuntu-latest`.** This image is about 1.65 GB rather than GitHub's ~60 GB. It includes git, the GitHub CLI, Docker, build-essential and Python 3. Jobs that need other tools spend extra time installing them on every run.
 
-The status page shows, for each job, the most it could have cost on Cloudflare next to what GitHub would have charged, so you can check these numbers against your own workloads.
+The dashboard shows, for each job, the most it could have cost on Cloudflare next to what GitHub would have charged, so you can check these numbers against your own workloads.
 
 ## How it works
 
@@ -33,8 +33,8 @@ The status page shows, for each job, the most it could have cost on Cloudflare n
 GitHub ──workflow_job webhook──▶ Worker ──▶ JobRunner Durable Object (one per job)
                                    │              └─▶ Container: dockerd + GitHub runner (--jitconfig)
                                    ├──▶ AppRegistry DO (GitHub App credentials, encrypted)
-                                   ├──▶ JobLedger DO (history for the status page and the backstop)
-                                   └─ cron, every minute: redeliver failed webhooks, retry stuck launches
+                                   ├──▶ JobLedger DO (history for the dashboard and the backstop)
+                                   └─ cron, every minute: redeliver failed webhooks, retry stuck launches, check open runs
 ```
 
 1. A job with `runs-on: cf-2cpu` is queued. GitHub sends a `workflow_job` webhook to the Worker.
@@ -51,11 +51,11 @@ GitHub sends `queued` for a job before its environment approval and again once i
 - **Approved within the idle timeout (10 minutes):** that runner picks the job up.
 - **Approved later:** the watchdog has already stopped the idle runner. The second `queued` finds it stopped without having run a job, so the Durable Object checks with GitHub that the job is queued and launches a new runner for it, named with an attempt suffix (`cf-2cpu-<job>-2`). If the approval lands while the idle container is still shutting down, the backstop launches the new runner within a few minutes instead.
 
-Each attempt has its own row on the status page, so the idle time of the first runner still counts towards cost. Expect up to 10 minutes of idle container time per approval-gated job.
+Each attempt has its own row on the dashboard's Runners page, so the idle time of the first runner still counts towards cost. Expect up to 10 minutes of idle container time per approval-gated job.
 
 ## Install
 
-You need a Cloudflare account on the Workers Paid plan, which Containers require, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) turned on (it has a free plan). Cloudflare Access protects the setup and status pages.
+You need a Cloudflare account on the Workers Paid plan, which Containers require, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) turned on (it has a free plan). Cloudflare Access protects the dashboard and setup pages.
 
 ### 1. Deploy the Worker
 
@@ -80,7 +80,7 @@ pnpm setup-worker
 The script asks for two things, and pressing Enter accepts the default for both:
 
 - **The encryption key**, which protects the GitHub App's private key at rest. By default it generates one.
-- **Who can open the setup and status pages**: email addresses, `@domains`, or by default every member of the Cloudflare account.
+- **Who can open the dashboard and setup pages**: email addresses, `@domains`, or by default every member of the Cloudflare account.
 
 It then deploys the Worker and creates two Access applications: one that protects the whole Worker, and one that lets GitHub reach `/webhook` without signing in. It is safe to run again. It keeps an encryption key and Access applications that already exist. Set `CLOUDFLARE_ACCOUNT_ID` to skip the account question.
 
@@ -96,7 +96,7 @@ Cloudflare copies this repository to your GitHub account, builds the image and d
 2. For `ENCRYPTION_KEY`, paste the output of `openssl rand -hex 32`.
 3. Turn on **Protect with Cloudflare Access**, choose **All traffic**, and add the **Cloudflare account** policy.
 
-Then let GitHub reach the webhook. Either run `pnpm setup-worker --no-deploy --worker <name>` in a copy of the repository, or in **Zero Trust → Access controls → Applications** add a self-hosted application for `<your-worker>.workers.dev/webhook` with a **Bypass** policy that includes **Everyone**. The setup and status pages show a warning until this is done.
+Then let GitHub reach the webhook. Either run `pnpm setup-worker --no-deploy --worker <name>` in a copy of the repository, or in **Zero Trust → Access controls → Applications** add a self-hosted application for `<your-worker>.workers.dev/webhook` with a **Bypass** policy that includes **Everyone**. The dashboard and setup pages show a warning until this is done.
 
 Finally, [turn on runner updates](#updating). The button leaves workflow files out of your copy, and GitHub stops giving jobs to old runner versions.
 
@@ -112,14 +112,16 @@ If you add a custom domain or route later, run `pnpm setup-worker --no-deploy` a
 
 Open `https://<your-worker>.workers.dev/setup` and sign in through Cloudflare Access. Choose your personal account or an organisation, then confirm on GitHub. The Worker stores the new App's credentials and links you to its install page.
 
-The App is private, so only the account that owns it can install it. It asks for the narrowest permissions that work:
+The App is private, so only the account that owns it can install it. It asks for these permissions:
 
 | Installed on | Permissions | Runners registered at |
 |---|---|---|
-| Organisation | Self-hosted runners: write, Actions: read | Organisation (default runner group) |
-| Personal account | Administration: write, Actions: read | Each repository |
+| Organisation | Self-hosted runners: write, Actions: write | Organisation (default runner group) |
+| Personal account | Administration: write, Actions: write | Each repository |
 
 Personal accounts need `Administration: write` because that is the only permission that lets an App register repository runners. It also grants access to other repository settings, so install the App only on the repositories that need it.
+
+`Actions: write` lets the dashboard re-run and cancel runs. Untick **Let this dashboard re-run and cancel workflow runs** to ask for `Actions: read` instead. For an App created before this existed, the setup page links to its permissions on GitHub: set **Actions** to **Read and write** and save, then accept the change on the installation.
 
 You can create several Apps from one deployment, for example one for your personal account and one per organisation.
 
@@ -140,6 +142,18 @@ To switch a repository between Cloudflare and GitHub without editing workflows, 
 ```
 
 [`examples/smoke-test.yml`](examples/smoke-test.yml) checks checkout, `setup-node`, secrets, OIDC, `docker run`, `docker build` and a Postgres service.
+
+## Dashboard
+
+Open `https://<your-worker>.workers.dev/`. Open pages update themselves.
+
+- **Runs** lists your repositories with the state of their latest run, then the workflow runs in progress and finished. A run that is waiting says why, for example because all runners of a size are busy, and when it is tried next. Anything that stops jobs from running is at the top with how to fix it: a job refused because its repository is public, a `runs-on` label that does not exist, a runner version GitHub no longer accepts, or webhooks that did not arrive.
+- **A run's page** shows every job with its steps and, once the job has finished, its log. It also shows how long each job waited for a runner and what it cost. You can re-run jobs and cancel runs there if the App has `Actions: write`. Otherwise the buttons open GitHub.
+- **Analytics** shows results, job time, waiting time and cost for the last 24 hours, 7 days or 30 days, by repository, size or job.
+- **Runners** shows how many runners of each size are in use, and the last 100 containers.
+- **Settings** changes the limits listed under [Configuration](#configuration) without a deploy.
+
+GitHub only provides a log after the job has finished. While it runs, the page shows its steps and links to the live output on GitHub. History is kept for 30 days, and logs stay on GitHub.
 
 ## For coding agents
 
@@ -175,19 +189,21 @@ Set these in `env` in [`cloudflare.config.ts`](cloudflare.config.ts):
 | `MAX_RUNNERS_PER_SIZE` | `10` | Most containers of each size to run at once. |
 | `RUNNER_GROUP_ID` | `1` | Runner group for organisation runners. By default the group only serves private repos. |
 
-When `MAX_RUNNERS_PER_SIZE` containers of a size are running, or Cloudflare cannot start one, extra jobs wait in GitHub's queue while the backstop retries their launch. Retries back off from 1 minute to 15 minutes and stop after 3 hours, at which point the status page shows the launch as failed and the job stays queued until GitHub's own 24-hour timeout or until you cancel it.
+The four numbers can also be changed on the dashboard's **Settings** page. A value set there applies within about two minutes, including to running jobs, and wins over this file until you clear it. Deploys do not reset it.
+
+When `MAX_RUNNERS_PER_SIZE` containers of a size are running, or Cloudflare cannot start one, extra jobs wait in GitHub's queue while the backstop retries their launch. Retries back off from 1 minute to 15 minutes and stop after 3 hours, at which point the dashboard lists the job under problems, with a **Try again now** button on its page, and the job stays queued until GitHub's own 24-hour timeout or until you cancel it.
 
 ## Security
 
 - Webhooks are verified with the App's secret (HMAC-SHA256). The comparison runs in constant time.
-- The setup and status pages need a Cloudflare Access sign-in, and the Worker refuses them when Access is not in front of it. Anyone your Access policy allows can create GitHub Apps and see job history. Only `/webhook` skips Access, because GitHub cannot sign in.
+- The dashboard and setup pages need a Cloudflare Access sign-in, and the Worker refuses them when Access is not in front of it. Anyone your Access policy allows can create GitHub Apps and see job history and logs, and re-run and cancel if the App has `Actions: write`. Only `/webhook` skips Access, because GitHub cannot sign in.
 - The App's private key and webhook secret are encrypted (AES-GCM) with `ENCRYPTION_KEY` before they are stored. Durable Object storage can be browsed in the Cloudflare dashboard, but Worker secrets cannot.
 - Each job gets a fresh container that is thrown away afterwards, so nothing carries over between jobs.
 - Jobs run with passwordless `sudo` and access to the Docker daemon, like GitHub-hosted runners. Anyone who can push a workflow to an enabled repository can run arbitrary code in your Cloudflare account and use its egress.
 
 ## Updating
 
-- **Runner version.** GitHub stops giving jobs to old runner versions, about 30 days after a newer one comes out. Jobs show a warning with the cut-off date beforehand. Afterwards they stay queued, and the status page says "runner version too old: redeploy". To stay ahead of that:
+- **Runner version.** GitHub stops giving jobs to old runner versions, about 30 days after a newer one comes out. Jobs show a warning with the cut-off date beforehand. Afterwards they stay queued, and the dashboard says that GitHub no longer accepts the runner version. To stay ahead of that:
   - The [`Update runner`](.github/workflows/update-runner.yml) workflow checks every Monday. When there is a new version it builds the image, then opens a pull request, or an issue that links to one if the repository does not let workflows create pull requests. Merge it, then deploy. Installs connected to Workers Builds deploy when you merge.
   - **If you used the Deploy to Cloudflare button,** your copy does not have that workflow, because the button leaves workflow files out. In your copy's README, follow [this link to add it](../../new/main?filename=.github/workflows/update-runner.yml&value=%23%20Proposes%20each%20new%20GitHub%20runner%20version%2C%20because%20GitHub%20stops%20giving%20jobs%20to%20old%20ones.%0Aname%3A%20Update%20runner%0Aon%3A%0A%20%20schedule%3A%0A%20%20%20%20-%20cron%3A%20%2223%206%20%2A%20%2A%201%22%0A%20%20workflow_dispatch%3A%0Aconcurrency%3A%20update-runner%0Apermissions%3A%0A%20%20contents%3A%20write%0A%20%20pull-requests%3A%20write%0A%20%20issues%3A%20write%0Ajobs%3A%0A%20%20update%3A%0A%20%20%20%20runs-on%3A%20ubuntu-latest%0A%20%20%20%20timeout-minutes%3A%2030%0A%20%20%20%20env%3A%0A%20%20%20%20%20%20GITHUB_TOKEN%3A%20%24%7B%7B%20github.token%20%7D%7D%0A%20%20%20%20steps%3A%0A%20%20%20%20%20%20-%20uses%3A%20actions%2Fcheckout%403d3c42e5aac5ba805825da76410c181273ba90b1%20%23%20v7.0.1%0A%20%20%20%20%20%20-%20id%3A%20update%0A%20%20%20%20%20%20%20%20run%3A%20node%20scripts%2Fupdate-runner.mjs%0A%20%20%20%20%20%20-%20if%3A%20steps.update.outputs.version%0A%20%20%20%20%20%20%20%20run%3A%20docker%20build%20--platform%20linux%2Famd64%20container%0A%20%20%20%20%20%20-%20run%3A%20bash%20scripts%2Fpropose-runner-update.sh%0A%20%20%20%20%20%20%20%20env%3A%0A%20%20%20%20%20%20%20%20%20%20VERSION%3A%20%24%7B%7B%20steps.update.outputs.version%20%7D%7D%0A%20%20%20%20%20%20%20%20%20%20BASE%3A%20%24%7B%7B%20github.event.repository.default_branch%20%7D%7D%0A) and commit the file.
   - If you deploy from a clone, pull the latest changes, or run `pnpm update-runner`, and then `pnpm cf deploy`.

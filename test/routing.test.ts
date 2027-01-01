@@ -21,25 +21,31 @@ describe("routeJob", () => {
 		expect(routeJob(privateJob(["ubuntu-latest"]), settings)).toMatchObject({ kind: "ignore" });
 	});
 
-	it("ignores jobs that also require labels our runners do not have", () => {
+	it("refuses jobs that also require labels our runners do not have", () => {
 		const decision = routeJob(privateJob(["cf-2cpu", "gpu"]), settings);
-		expect(decision).toEqual({ kind: "ignore", reason: "unsupported labels: gpu" });
+		expect(decision).toEqual({ kind: "refuse", reason: "unsupported labels: gpu" });
 	});
 
-	it("ignores jobs asking for two sizes", () => {
-		expect(routeJob(privateJob(["cf-2cpu", "cf-4cpu"]), settings)).toMatchObject({ kind: "ignore" });
+	it("refuses a size that does not exist, which is probably a typo", () => {
+		const decision = routeJob(privateJob(["cf-8cpu"]), settings);
+		expect(decision).toEqual({ kind: "refuse", reason: "no such size: cf-8cpu (use cf-1cpu, cf-2cpu, cf-4cpu)" });
+		expect(routeJob(privateJob(["cf-deploy"]), settings)).toMatchObject({ kind: "ignore" });
+	});
+
+	it("refuses jobs asking for two sizes", () => {
+		expect(routeJob(privateJob(["cf-2cpu", "cf-4cpu"]), settings)).toMatchObject({ kind: "refuse" });
 	});
 
 	it("refuses public repositories unless allowed", () => {
 		const job = { labels: ["cf-2cpu"], owner: "acme", privateRepo: false };
-		expect(routeJob(job, settings)).toMatchObject({ kind: "ignore" });
+		expect(routeJob(job, settings)).toMatchObject({ kind: "refuse" });
 		expect(routeJob(job, parseSettings({ ALLOW_PUBLIC_REPOS: "true" }))).toMatchObject({ kind: "accept" });
 	});
 
 	it("enforces ALLOWED_OWNERS case-insensitively", () => {
 		const restricted = parseSettings({ ALLOWED_OWNERS: "Acme, other-org" });
 		expect(routeJob(privateJob(["cf-2cpu"], "ACME"), restricted)).toMatchObject({ kind: "accept" });
-		expect(routeJob(privateJob(["cf-2cpu"], "intruder"), restricted)).toMatchObject({ kind: "ignore" });
+		expect(routeJob(privateJob(["cf-2cpu"], "intruder"), restricted)).toMatchObject({ kind: "refuse" });
 	});
 });
 
@@ -69,6 +75,11 @@ describe("runner names", () => {
 });
 
 describe("parseSettings", () => {
+	it("prefers values from the dashboard over the configuration", () => {
+		const parsed = parseSettings({ IDLE_TIMEOUT_MINUTES: "5", MAX_RUNNERS_PER_SIZE: "3" }, { MAX_RUNNERS_PER_SIZE: 20, MAX_JOB_MINUTES: 90 });
+		expect(parsed).toMatchObject({ maxRunnersPerSize: 20, maxJobMs: 90 * 60_000, idleTimeoutMs: 5 * 60_000 });
+	});
+
 	it("uses defaults for missing or invalid values", () => {
 		const parsed = parseSettings({ IDLE_TIMEOUT_MINUTES: "abc", MAX_JOB_MINUTES: "-5", RUNNER_GROUP_ID: "" });
 		expect(parsed).toMatchObject({ idleTimeoutMs: 600_000, maxJobMs: 21_600_000, runnerGroupId: 1, allowPublicRepos: false });

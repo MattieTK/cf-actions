@@ -1,17 +1,23 @@
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppEnv } from "../src/launch";
+import { refreshRun } from "../src/runs";
 import { handleWebhook } from "../src/webhook";
+
+vi.mock("../src/runs", () => ({ refreshRun: vi.fn(async () => undefined) }));
 
 const SECRET = "webhook-secret";
 const APP_ID = 4242;
+const RUN = { runId: 1, runAttempt: 2, workflowName: "CI", repoFullName: "acme/app" };
 
 /** Fake env: each Durable Object namespace hands out one shared stub per name. */
 function fakeEnv(overrides: Record<string, string> = {}) {
 	const ledger = {
 		recordQueued: vi.fn(async () => true),
 		recordAssigned: vi.fn(async () => undefined),
-		recordCompleted: vi.fn(async () => ({ launched: true })),
+		recordCompleted: vi.fn(async () => ({ launched: true, runActive: false })),
+		recordRefusal: vi.fn(async () => undefined),
+		recordRun: vi.fn(async () => true),
 	};
 	const registry = {
 		getApp: vi.fn(async (appId: number) => (appId === APP_ID ? { appId, webhookSecret: SECRET } : null)),
@@ -57,6 +63,10 @@ function jobEvent(action: string, job: Record<string, unknown> = {}, repo: Recor
 		workflow_job: {
 			id: 777,
 			run_id: 1,
+			run_attempt: 2,
+			workflow_name: "CI",
+			head_branch: "main",
+			head_sha: "abc123",
 			name: "test",
 			labels: ["cf-2cpu"],
 			status: action,
@@ -90,6 +100,7 @@ describe("handleWebhook", () => {
 	let context: ReturnType<typeof fakeCtx>;
 
 	beforeEach(() => {
+		vi.mocked(refreshRun).mockClear();
 		fixture = fakeEnv();
 		context = fakeCtx();
 	});
@@ -122,7 +133,7 @@ describe("handleWebhook", () => {
 			repo: "app",
 			repoFullName: "acme/app",
 		};
-		expect(fixture.ledger.recordQueued).toHaveBeenCalledWith(expected, "test", expect.any(Number));
+		expect(fixture.ledger.recordQueued).toHaveBeenCalledWith(expected, "test", expect.any(Number), RUN);
 		expect(fixture.runners.get("job-777")!.launch).toHaveBeenCalledWith(expected);
 	});
 
@@ -134,17 +145,49 @@ describe("handleWebhook", () => {
 		expect(fixture.runners.size).toBe(0);
 	});
 
+	it("records why a job that asked for our runners was refused", async () => {
+		await handleWebhook(signedRequest(jobEvent("queued", { labels: ["ubuntu-latest"] })), fixture.env, context.ctx);
+		expect(fixture.ledger.recordRefusal).not.toHaveBeenCalled();
+		const response = await handleWebhook(signedRequest(jobEvent("queued", {}, { private: false })), fixture.env, context.ctx);
+		expect(await response.text()).toMatch(/^refused: public repository/);
+		expect(fixture.ledger.recordRefusal).toHaveBeenCalledWith(
+			{ jobId: 777, repoFullName: "acme/app", jobName: "test", runId: 1, reason: expect.stringContaining("public repository") },
+			expect.any(Number),
+		);
+	});
+
+	it("fetches a run's details when it is new, but not for each of its jobs", async () => {
+		await handleWebhook(signedRequest(jobEvent("queued")), fixture.env, context.ctx);
+		fixture.ledger.recordRun.mockResolvedValueOnce(false);
+		await handleWebhook(signedRequest(jobEvent("queued", { id: 778 })), fixture.env, context.ctx);
+		await context.settle();
+		expect(fixture.ledger.recordRun).toHaveBeenCalledWith(
+			expect.objectContaining({ runId: 1, attempt: 2, branch: "main", sha: "abc123", repoFullName: "acme/app" }),
+			expect.any(Number),
+		);
+		expect(refreshRun).toHaveBeenCalledTimes(1);
+	});
+
+	it("checks a run again once its last job here ends", async () => {
+		const event = jobEvent("completed", { runner_name: "cf-2cpu-777", conclusion: "success", completed_at: "2026-10-11T12:05:00Z" });
+		fixture.ledger.recordCompleted.mockResolvedValueOnce({ launched: true, runActive: true });
+		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
+		expect(refreshRun).not.toHaveBeenCalled();
+		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
+		expect(refreshRun).toHaveBeenCalledWith(fixture.env, expect.objectContaining({ runId: 1, owner: "acme", repo: "app" }), 3000);
+	});
+
 	it("marks the runner that picked up a job as assigned, even if it was launched for another job", async () => {
 		const event = jobEvent("in_progress", { id: 778, runner_name: "cf-2cpu-777" });
 		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
-		expect(fixture.ledger.recordAssigned).toHaveBeenCalledWith("cf-2cpu-777", 778, "test", Date.parse("2026-10-11T12:00:00Z"));
+		expect(fixture.ledger.recordAssigned).toHaveBeenCalledWith("cf-2cpu-777", 778, "test", Date.parse("2026-10-11T12:00:00Z"), RUN);
 		expect(fixture.runners.get("job-777")!.markAssigned).toHaveBeenCalled();
 	});
 
 	it("traces a relaunched runner (suffixed attempt) back to its job's Durable Object and ledger row", async () => {
 		const event = jobEvent("in_progress", { runner_name: "cf-2cpu-777-2" });
 		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
-		expect(fixture.ledger.recordAssigned).toHaveBeenCalledWith("cf-2cpu-777-2", 777, "test", Date.parse("2026-10-11T12:00:00Z"));
+		expect(fixture.ledger.recordAssigned).toHaveBeenCalledWith("cf-2cpu-777-2", 777, "test", Date.parse("2026-10-11T12:00:00Z"), RUN);
 		expect(fixture.runners.get("job-777")!.markAssigned).toHaveBeenCalled();
 	});
 
@@ -165,7 +208,7 @@ describe("handleWebhook", () => {
 	});
 
 	it("does not touch runners for jobs we never launched", async () => {
-		fixture.ledger.recordCompleted.mockResolvedValueOnce({ launched: false });
+		fixture.ledger.recordCompleted.mockResolvedValueOnce({ launched: false, runActive: false });
 		const event = jobEvent("completed", { conclusion: "cancelled", completed_at: "2026-10-11T12:01:00Z" });
 		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
 		await context.settle();

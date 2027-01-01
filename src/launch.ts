@@ -2,6 +2,7 @@ import type { RunnerTarget, WorkflowJobEvent } from "./github/types";
 import type { AppRegistry } from "./durable/app-registry";
 import type { JobLedger } from "./durable/job-ledger";
 import type { JobRunner } from "./durable/runner";
+import { type Settings, parseSettings } from "./settings";
 import { type RunnerSize, type SizeLabel, runnerNameFor, runnerObjectName } from "./sizes";
 
 /** The Worker's own Durable Objects, taken from `ctx.exports`. */
@@ -72,6 +73,14 @@ export function ledgerStub(env: AppEnv) {
 
 export function registryStub(env: AppEnv) {
 	return env.objects.AppRegistry.getByName("default");
+}
+
+/**
+ * The settings in force, including changes made from the dashboard. Rejects when those cannot be
+ * read: acting on the configured job time instead could end a job that was allowed to run longer.
+ */
+export async function loadSettings(env: AppEnv): Promise<Settings> {
+	return parseSettings(env, await ledgerStub(env).getSettings());
 }
 
 /** Copies only the launch fields out of a larger object (such as a ledger record). */

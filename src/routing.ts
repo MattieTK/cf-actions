@@ -1,5 +1,5 @@
 import type { Settings } from "./settings";
-import { DEFAULT_RUNNER_LABELS, type RunnerSize, sizeByLabel } from "./sizes";
+import { DEFAULT_RUNNER_LABELS, type RunnerSize, SIZES, sizeByLabel } from "./sizes";
 
 export interface JobToRoute {
 	readonly labels: readonly string[];
@@ -9,7 +9,10 @@ export interface JobToRoute {
 
 export type RouteDecision =
 	| { readonly kind: "accept"; readonly size: RunnerSize }
-	| { readonly kind: "ignore"; readonly reason: string };
+	/** Not meant for us, such as a job for a GitHub-hosted runner. */
+	| { readonly kind: "ignore"; readonly reason: string }
+	/** Asks for one of our sizes but cannot run here, so it will wait in GitHub's queue. */
+	| { readonly kind: "refuse"; readonly reason: string };
 
 const GENERIC_LABELS = new Set(DEFAULT_RUNNER_LABELS.map((label) => label.toLowerCase()));
 
@@ -26,14 +29,18 @@ export function routeJob(job: JobToRoute, settings: Settings): RouteDecision {
 		else if (!GENERIC_LABELS.has(label.toLowerCase())) unknown.push(label);
 	}
 
-	if (sizes.length === 0) return { kind: "ignore", reason: "no cf-* size label" };
-	if (sizes.length > 1) return { kind: "ignore", reason: "more than one cf-* size label" };
-	if (unknown.length > 0) return { kind: "ignore", reason: `unsupported labels: ${unknown.join(", ")}` };
+	if (sizes.length === 0) {
+		const typo = unknown.find((label) => /^cf-\d/i.test(label));
+		if (typo) return { kind: "refuse", reason: `no such size: ${typo} (use ${SIZES.map((size) => size.label).join(", ")})` };
+		return { kind: "ignore", reason: "no cf-* size label" };
+	}
+	if (sizes.length > 1) return { kind: "refuse", reason: "more than one cf-* size label" };
+	if (unknown.length > 0) return { kind: "refuse", reason: `unsupported labels: ${unknown.join(", ")}` };
 	if (!job.privateRepo && !settings.allowPublicRepos) {
-		return { kind: "ignore", reason: "public repository (set ALLOW_PUBLIC_REPOS to allow)" };
+		return { kind: "refuse", reason: "public repository (set ALLOW_PUBLIC_REPOS to allow)" };
 	}
 	if (settings.allowedOwners.size > 0 && !settings.allowedOwners.has(job.owner.toLowerCase())) {
-		return { kind: "ignore", reason: `owner ${job.owner} is not in ALLOWED_OWNERS` };
+		return { kind: "refuse", reason: `owner ${job.owner} is not in ALLOWED_OWNERS` };
 	}
 	return { kind: "accept", size: sizes[0]! };
 }

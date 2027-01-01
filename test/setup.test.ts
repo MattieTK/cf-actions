@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { requireAccess } from "../src/auth";
 import { escapeHtml, html, raw } from "../src/html";
-import { buildAppManifest, isValidAppName, isValidLogin, manifestFormAction } from "../src/manifest";
+import { permissionsUrl, buildAppManifest, isValidAppName, isValidLogin, manifestFormAction } from "../src/manifest";
 
 describe("buildAppManifest", () => {
 	const origin = "https://cf-actions.example.workers.dev";
@@ -24,6 +24,18 @@ describe("buildAppManifest", () => {
 	it("asks personal accounts for repository administration", () => {
 		const manifest = buildAppManifest(origin, { kind: "user" }, "cf-actions-me");
 		expect(manifest.default_permissions).toEqual({ administration: "write", actions: "read", metadata: "read" });
+	});
+
+	it("asks to manage runs only when told to", () => {
+		const manifest = buildAppManifest(origin, { kind: "org", org: "acme" }, "x", { manageRuns: true });
+		expect(manifest.default_permissions).toMatchObject({ actions: "write" });
+	});
+
+	it("links to the App's permissions, which live in another place for organisations", () => {
+		expect(permissionsUrl({ slug: "x", ownerLogin: "me", ownerType: "User" })).toBe("https://github.com/settings/apps/x/permissions");
+		expect(permissionsUrl({ slug: "x", ownerLogin: "acme", ownerType: "Organization" })).toBe(
+			"https://github.com/organizations/acme/settings/apps/x/permissions",
+		);
 	});
 
 	it("targets the right GitHub page", () => {

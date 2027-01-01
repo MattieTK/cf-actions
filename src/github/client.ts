@@ -1,5 +1,5 @@
 import { createAppJwt, importRsaPrivateKey } from "../crypto";
-import type { AppCredentials, RunnerTarget, WebhookDelivery } from "./types";
+import type { AppCredentials, RunnerTarget, WebhookDelivery, WorkflowJob, WorkflowRun } from "./types";
 
 const API = "https://api.github.com";
 // A hung call would hold a Runner's launch open, and every later launch for that job joins it.
@@ -29,6 +29,8 @@ export function isBusyRunnerError(error: unknown): boolean {
 
 interface CachedToken {
 	readonly token: string;
+	/** Whether the owner granted Actions: write, which re-running and cancelling need. */
+	readonly canWriteActions: boolean;
 	readonly expiresAt: number;
 }
 
@@ -37,6 +39,7 @@ interface CachedToken {
  * Module scope is shared by every request handled by the same isolate.
  */
 const tokenCache = new Map<string, CachedToken>();
+const TOKEN_LIFETIME_MS = 60 * 60_000;
 
 function targetPath(target: RunnerTarget): string {
 	return target.kind === "org"
@@ -49,15 +52,25 @@ export interface JitConfig {
 	readonly encodedJitConfig: string;
 }
 
+export interface ManageRunsStatus {
+	readonly requested: boolean;
+	readonly pending: readonly { readonly account: string; readonly url: string }[];
+}
+
 export interface RunnerStatus {
 	readonly busy: boolean;
 	readonly status: string;
 }
 
-export interface JobStatus {
-	/** queued, waiting, in_progress, completed, ... */
-	readonly status: string;
-	readonly name: string;
+/** A repository and the installation that gives access to it. */
+export interface RepoRef {
+	readonly owner: string;
+	readonly repo: string;
+	readonly installationId: number;
+}
+
+function actionsPath(repo: RepoRef): string {
+	return `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/actions`;
 }
 
 export class GitHubApp {
@@ -100,17 +113,54 @@ export class GitHubApp {
 	}
 
 	async installationToken(installationId: number): Promise<string> {
+		return (await this.installation(installationId)).token;
+	}
+
+	async canWriteActions(installationId: number): Promise<boolean> {
+		const cached = await this.installation(installationId);
+		if (cached.canWriteActions || cached.expiresAt - this.now() > TOKEN_LIFETIME_MS - 60_000) return cached.canWriteActions;
+		// A token keeps the permissions it was made with. The owner may have allowed this since.
+		this.cache.delete(`${this.creds.appId}:${installationId}`);
+		return (await this.installation(installationId)).canWriteActions;
+	}
+
+	/** Whether the App asks for Actions: write, and the installations that have not accepted that yet. */
+	async manageRunsStatus(): Promise<ManageRunsStatus> {
+		const auth = `Bearer ${await this.appJwt()}`;
+		const [app, installations] = await Promise.all([
+			this.json<{ permissions: { actions?: string } }>("/app", auth),
+			this.json<{ account: { login: string } | null; html_url: string; permissions: { actions?: string } }[]>(
+				"/app/installations?per_page=100",
+				auth,
+			),
+		]);
+		return {
+			requested: app.permissions.actions === "write",
+			pending: installations
+				.filter((installation) => installation.permissions.actions !== "write")
+				.map((installation) => ({ account: installation.account?.login ?? "unknown", url: installation.html_url })),
+		};
+	}
+
+	private async installation(installationId: number): Promise<CachedToken> {
 		const key = `${this.creds.appId}:${installationId}`;
 		const cached = this.cache.get(key);
 		// Refresh five minutes early so a token never expires mid-request.
-		if (cached && cached.expiresAt - 5 * 60_000 > this.now()) return cached.token;
+		if (cached && cached.expiresAt - 5 * 60_000 > this.now()) return cached;
 
 		const path = `/app/installations/${installationId}/access_tokens`;
-		const result = await this.json<{ token: string; expires_at: string }>(path, `Bearer ${await this.appJwt()}`, {
-			method: "POST",
-		});
-		this.cache.set(key, { token: result.token, expiresAt: Date.parse(result.expires_at) });
-		return result.token;
+		const result = await this.json<{ token: string; expires_at: string; permissions?: { actions?: string } }>(
+			path,
+			`Bearer ${await this.appJwt()}`,
+			{ method: "POST" },
+		);
+		const minted: CachedToken = {
+			token: result.token,
+			canWriteActions: result.permissions?.actions === "write",
+			expiresAt: Date.parse(result.expires_at),
+		};
+		this.cache.set(key, minted);
+		return minted;
 	}
 
 	private async asInstallation(target: RunnerTarget): Promise<string> {
@@ -141,17 +191,59 @@ export class GitHubApp {
 		return { busy: runner.busy, status: runner.status };
 	}
 
-	/** A job's current status and name, or null when the job no longer exists. Needs Actions: read. */
-	async getJob(
-		repo: { readonly owner: string; readonly repo: string; readonly installationId: number },
-		jobId: number,
-	): Promise<JobStatus | null> {
-		const path = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/actions/jobs/${jobId}`;
-		const response = await this.send(path, `Bearer ${await this.installationToken(repo.installationId)}`);
+	/** Fetches from a repository's Actions API. Null when GitHub has no such thing. Needs Actions: read. */
+	private async getActions(repo: RepoRef, path: string): Promise<Response | null> {
+		const url = `${actionsPath(repo)}${path}`;
+		const response = await this.send(url, `Bearer ${await this.installationToken(repo.installationId)}`);
 		if (response.status === 404) return null;
-		if (!response.ok) throw new GitHubApiError(response.status, path, await response.text());
-		const job = (await response.json()) as { status: string; name: string };
-		return { status: job.status, name: job.name };
+		if (!response.ok) throw new GitHubApiError(response.status, url, await response.text());
+		return response;
+	}
+
+	async getJob(repo: RepoRef, jobId: number): Promise<WorkflowJob | null> {
+		const response = await this.getActions(repo, `/jobs/${jobId}`);
+		return response && ((await response.json()) as WorkflowJob);
+	}
+
+	async getRun(repo: RepoRef, runId: number): Promise<WorkflowRun | null> {
+		const response = await this.getActions(repo, `/runs/${runId}`);
+		return response && ((await response.json()) as WorkflowRun);
+	}
+
+	/** Every job in the run's latest attempt, including ones on GitHub's own runners. */
+	async listRunJobs(repo: RepoRef, runId: number, maxPages = 3): Promise<WorkflowJob[]> {
+		const jobs: WorkflowJob[] = [];
+		for (let page = 1; page <= maxPages; page++) {
+			const response = await this.getActions(repo, `/runs/${runId}/jobs?filter=latest&per_page=100&page=${page}`);
+			if (!response) break;
+			const batch = ((await response.json()) as { jobs: WorkflowJob[] }).jobs;
+			jobs.push(...batch);
+			if (batch.length < 100) break;
+		}
+		return jobs;
+	}
+
+	/** A finished job's log. Null while the job is running and once GitHub has deleted it. */
+	async getJobLog(repo: RepoRef, jobId: number): Promise<Response | null> {
+		return this.getActions(repo, `/jobs/${jobId}/logs`);
+	}
+
+	private async postActions(repo: RepoRef, path: string): Promise<void> {
+		const url = `${actionsPath(repo)}${path}`;
+		const response = await this.send(url, `Bearer ${await this.installationToken(repo.installationId)}`, { method: "POST" });
+		if (!response.ok) throw new GitHubApiError(response.status, url, await response.text());
+	}
+
+	async rerunJob(repo: RepoRef, jobId: number): Promise<void> {
+		await this.postActions(repo, `/jobs/${jobId}/rerun`);
+	}
+
+	async rerunRun(repo: RepoRef, runId: number, which: "all" | "failed"): Promise<void> {
+		await this.postActions(repo, `/runs/${runId}/${which === "all" ? "rerun" : "rerun-failed-jobs"}`);
+	}
+
+	async cancelRun(repo: RepoRef, runId: number): Promise<void> {
+		await this.postActions(repo, `/runs/${runId}/cancel`);
 	}
 
 	/** Finds a registration by name, for cleaning up one whose ID was never recorded. */

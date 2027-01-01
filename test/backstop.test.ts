@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectRedeliveries } from "../src/backstop";
+import { countAbandoned, selectRedeliveries } from "../src/backstop";
 import type { WebhookDelivery } from "../src/github/types";
 
 const now = Date.parse("2026-10-11T12:00:00Z");
@@ -50,5 +50,14 @@ describe("selectRedeliveries", () => {
 			delivery({ id: 2, guid: "g2", status_code: 500, event: "installation" }),
 		];
 		expect(selectRedeliveries(deliveries, now)).toEqual([]);
+	});
+});
+
+describe("countAbandoned", () => {
+	it("counts events that failed every attempt, and nothing that got through or is still being tried", () => {
+		const failed = (guid: string, times: number) =>
+			Array.from({ length: times }, (_, i) => delivery({ id: i, guid, status_code: 500, delivered_at: minutesAgo(times - i) }));
+		const recovered = [...failed("ok", 2), delivery({ guid: "ok", status_code: 200 })];
+		expect(countAbandoned([...failed("dead", 3), ...failed("trying", 1), ...recovered], now)).toBe(1);
 	});
 });

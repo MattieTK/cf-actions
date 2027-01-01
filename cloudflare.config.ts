@@ -40,6 +40,7 @@ export default defineConfig({
 			ALLOWED_OWNERS: bindings.text(""),
 			// Self-hosted runners on public repos let anyone who opens a PR run code on them.
 			ALLOW_PUBLIC_REPOS: bindings.text("false"),
+			// The four numbers below are defaults. The dashboard's Settings page can override them.
 			// Stop a runner that has not picked up a job after this long.
 			IDLE_TIMEOUT_MINUTES: bindings.text("10"),
 			// Hard limit on a single container's lifetime (GitHub-hosted runners also cap jobs at 6h).

@@ -96,4 +96,4 @@ Set the repository variable `CI_RUNNER` to `cf-2cpu` to move jobs onto Cloudflar
 2. The repository is public, or the cf-actions GitHub App is not installed on it.
 3. Every container of that size is busy. Jobs wait and are retried for up to 3 hours.
 
-The cf-actions status page (the Worker's `/` URL) lists every launch, with any error.
+The cf-actions dashboard (the Worker's `/` URL) says why a job is waiting or was refused, and its Runners page lists every launch with any error.
