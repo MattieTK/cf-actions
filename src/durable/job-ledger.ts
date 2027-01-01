@@ -124,6 +124,10 @@ export class JobLedger extends DurableObject<Env> {
 				CREATE INDEX IF NOT EXISTS runners_status_created ON runners (status, created_at);
 				CREATE INDEX IF NOT EXISTS runners_created ON runners (created_at);
 				CREATE INDEX IF NOT EXISTS runners_job ON runners (job_id);
+				CREATE TABLE IF NOT EXISTS slots (
+					runner_name TEXT PRIMARY KEY,
+					size TEXT NOT NULL
+				);
 			`);
 		});
 	}
@@ -171,6 +175,25 @@ export class JobLedger extends DurableObject<Env> {
 	}
 
 	/**
+	 * Claims one of a size's `limit` concurrent slots for a launch. Claiming twice is harmless. The
+	 * claim is made before the container starts, so a burst of launches cannot overshoot the limit.
+	 */
+	async claimSlot(runnerName: string, size: string, limit: number): Promise<boolean> {
+		// Slots are not released explicitly when a runner ends: any whose runner can no longer have a
+		// container is dropped here, so a missed update cannot leak one.
+		this.sql(
+			`DELETE FROM slots WHERE runner_name NOT IN (
+				SELECT runner_name FROM runners WHERE stopped_at IS NULL
+				AND (status IN ('pending', 'running') OR (status = 'cancelled' AND started_at IS NOT NULL)))`,
+		);
+		if (this.sql("SELECT 1 FROM slots WHERE runner_name = ?", runnerName).length > 0) return true;
+		const used = this.sql<{ n: number }>("SELECT COUNT(*) AS n FROM slots WHERE size = ?", size)[0]!.n;
+		if (used >= limit) return false;
+		this.sql("INSERT INTO slots (runner_name, size) VALUES (?, ?)", runnerName, size);
+		return true;
+	}
+
+	/**
 	 * Records a started container. A row that was cancelled in the meantime keeps its status, and
 	 * the caller is told so it can stop the runner if it is idle.
 	 */
@@ -191,6 +214,34 @@ export class JobLedger extends DurableObject<Env> {
 			"UPDATE runners SET status = ?, error = ? WHERE runner_name = ? AND status = 'pending'",
 			giveUp ? "failed" : "pending",
 			error.slice(0, 1000),
+			runnerName,
+		);
+		this.sql("DELETE FROM slots WHERE runner_name = ?", runnerName);
+	}
+
+	/**
+	 * Undoes `markRunning` for a container that Cloudflare failed to start, which is only known after
+	 * the start was requested. The row goes back to `pending` for the backstop to retry, or `failed`.
+	 */
+	async markStartFailed(runnerName: string, error: string, giveUp: boolean): Promise<void> {
+		this.sql(
+			`UPDATE runners SET started_at = NULL, runner_id = NULL, error = ?,
+			 status = CASE WHEN status = 'running' THEN ? ELSE status END
+			 WHERE runner_name = ? AND stopped_at IS NULL`,
+			error.slice(0, 1000),
+			giveUp ? "failed" : "pending",
+			runnerName,
+		);
+		this.sql("DELETE FROM slots WHERE runner_name = ?", runnerName);
+	}
+
+	/** Closes a row whose runner no longer exists, using the best stop time the ledger has. */
+	async markLost(runnerName: string): Promise<void> {
+		this.sql(
+			`UPDATE runners SET stopped_at = COALESCE(job_completed_at, started_at, created_at),
+			 stop_reason = COALESCE(stop_reason, 'lost'),
+			 status = CASE WHEN status = 'cancelled' THEN status ELSE 'stopped' END
+			 WHERE runner_name = ? AND stopped_at IS NULL`,
 			runnerName,
 		);
 	}

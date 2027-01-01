@@ -76,7 +76,7 @@ export function page(title: string, body: RawHtml, status = 200): Response {
 		headers: {
 			"Content-Type": "text/html; charset=utf-8",
 			"Cache-Control": "no-store",
-			"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action https://github.com 'self'",
+			"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action https://github.com 'self'",
 			"Referrer-Policy": "no-referrer",
 		},
 	});

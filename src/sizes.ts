@@ -1,15 +1,10 @@
-/**
- * Machine sizes a workflow can ask for with `runs-on`. Cloudflare fixes the instance type per
- * container class, so each size maps to its own Durable Object binding (see wrangler.jsonc).
- */
+/** Machine sizes a workflow can ask for with `runs-on`. */
 export type SizeLabel = "cf-1cpu" | "cf-2cpu" | "cf-4cpu";
-
-export type RunnerBinding = "RUNNER_1CPU" | "RUNNER_2CPU" | "RUNNER_4CPU";
 
 export interface RunnerSize {
 	readonly label: SizeLabel;
-	readonly binding: RunnerBinding;
-	readonly instanceType: string;
+	/** The Cloudflare instance type a container of this size starts with. */
+	readonly instanceType: "standard-2" | "standard-3" | "standard-4";
 	readonly vcpu: number;
 	readonly memoryGiB: number;
 	readonly diskGB: number;
@@ -21,7 +16,6 @@ export interface RunnerSize {
 export const SIZES: readonly RunnerSize[] = [
 	{
 		label: "cf-1cpu",
-		binding: "RUNNER_1CPU",
 		instanceType: "standard-2",
 		vcpu: 1,
 		memoryGiB: 6,
@@ -30,7 +24,6 @@ export const SIZES: readonly RunnerSize[] = [
 	},
 	{
 		label: "cf-2cpu",
-		binding: "RUNNER_2CPU",
 		instanceType: "standard-3",
 		vcpu: 2,
 		memoryGiB: 8,
@@ -39,7 +32,6 @@ export const SIZES: readonly RunnerSize[] = [
 	},
 	{
 		label: "cf-4cpu",
-		binding: "RUNNER_4CPU",
 		instanceType: "standard-4",
 		vcpu: 4,
 		memoryGiB: 12,

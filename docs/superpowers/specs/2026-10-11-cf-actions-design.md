@@ -164,6 +164,20 @@ The project uses `cf`, the Cloudflare CLI (beta), instead of Wrangler. `cloudfla
 
 For JavaScript Workers, `cf` still delegates bundling to Wrangler internally, so `wrangler` remains a dev dependency. The Vitest Workers integration also still needs a Wrangler config, so `test/workers/wrangler.jsonc` remains.
 
+## Durable Object scheduling policy (1 January 2027)
+
+Cloudflare deprecated the `default` container scheduling policy, and the `Container` class from `@cloudflare/containers` only supports that one. The project now uses `schedulingPolicy: "durable-object"`:
+
+- **One class.** `JobRunner` replaces `Runner1Cpu`, `Runner2Cpu` and `Runner4Cpu`. It passes the instance size to `ctx.container.start()`, so all sizes share one Container application. The old classes are declared as `deleted`.
+- **Start failures.** `start()` returns before the container is up. A failure arrives later through `monitor()`, without an exit code. If no job was assigned, the row goes back to `pending` and the backstop retries it.
+- **Watchdog.** A Durable Object alarm runs every 2 minutes in place of `onActivityExpired()`. It also renews `monitor()`, which keeps the object in memory for at most 15 minutes, so exits are recorded as they happen.
+- **Stopping.** The container gets SIGTERM, then is destroyed after 5 minutes if it is still running.
+- **Concurrency.** The policy has no `maxInstances`. `JobLedger` hands out up to `MAX_RUNNERS_PER_SIZE` slots per size before a runner is registered.
+- **Own Durable Objects.** The Worker reaches them through `ctx.exports`. Bindings had to name the Worker, so deploying it under another name would have pointed them at the wrong one.
+- **Wrangler.** No Wrangler configuration is left. `wrangler` stays as a dev dependency because `cf` uses it to bundle the Worker.
+
+Sections above that mention the three classes, `onStop`, `sleepAfter` or the rollout grace period describe the earlier version.
+
 ## Risks and assumptions
 
 - **Docker networking** needs checking on Cloudflare (see "Docker" above).
@@ -180,3 +194,12 @@ For JavaScript Workers, `cf` still delegates bundling to Wrangler internally, so
 - Shell tests for the docker wrapper use a fake `docker` binary.
 - Build the image locally and check the runner installs and its dependencies resolve.
 - A smoke-test workflow in `examples/` exercises checkout, `setup-node`, `docker run` and a Postgres service on `cf-2cpu`. It needs a real deployment.
+
+## Cloudflare Access instead of an admin password (1 January 2027)
+
+`ADMIN_TOKEN` and HTTP basic auth are gone. Cloudflare Access protects the Worker, so there is no shared password to generate, store or rotate:
+
+- **Worker.** Every page except `/webhook` and `/healthz` needs `ctx.access`, which the runtime sets only when Access signed the visitor in. Without it the Worker answers 403 with instructions. `/setup/callback` now needs it too, as well as the single-use state.
+- **Access applications.** One protects the whole Worker (a `worker` destination, which covers every hostname and preview). A second, more specific one for `<host>/webhook` has a Bypass policy. Webhooks are still verified by signature.
+- **Blocked webhooks.** Protecting the Worker without the bypass would silently stop every job. The setup and status pages therefore request `/webhook` without cookies and show a warning unless the Worker itself answers.
+- **Setup script.** `pnpm setup-worker` asks for the encryption key and who can sign in, deploys, and creates both applications.

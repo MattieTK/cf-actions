@@ -1,10 +1,11 @@
-/** Operator settings, parsed from the `vars` in wrangler.jsonc. */
+/** Operator settings, parsed from the `env` text bindings in cloudflare.config.ts. */
 export interface Settings {
 	/** Lower-cased owner logins. Empty means any owner the App is installed on. */
 	readonly allowedOwners: ReadonlySet<string>;
 	readonly allowPublicRepos: boolean;
 	readonly idleTimeoutMs: number;
 	readonly maxJobMs: number;
+	readonly maxRunnersPerSize: number;
 	readonly runnerGroupId: number;
 }
 
@@ -13,6 +14,7 @@ export interface SettingsEnv {
 	readonly ALLOW_PUBLIC_REPOS?: string;
 	readonly IDLE_TIMEOUT_MINUTES?: string;
 	readonly MAX_JOB_MINUTES?: string;
+	readonly MAX_RUNNERS_PER_SIZE?: string;
 	readonly RUNNER_GROUP_ID?: string;
 }
 
@@ -35,6 +37,7 @@ export function parseSettings(env: SettingsEnv): Settings {
 		allowPublicRepos: (env.ALLOW_PUBLIC_REPOS ?? "").trim().toLowerCase() === "true",
 		idleTimeoutMs: positiveInt(env.IDLE_TIMEOUT_MINUTES, 10) * MINUTE_MS,
 		maxJobMs: positiveInt(env.MAX_JOB_MINUTES, 360) * MINUTE_MS,
+		maxRunnersPerSize: positiveInt(env.MAX_RUNNERS_PER_SIZE, 10),
 		runnerGroupId: positiveInt(env.RUNNER_GROUP_ID, 1),
 	};
 }
