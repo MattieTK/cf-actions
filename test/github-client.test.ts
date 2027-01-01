@@ -111,6 +111,26 @@ describe("GitHubApp", () => {
 		expect(await app.getRunner(orgTarget, 55)).toEqual({ busy: true, status: "online" });
 	});
 
+	it("notices within a minute that the owner allowed re-running, despite the cached token", async () => {
+		let now = 1_000_000_000_000;
+		let actions = "read";
+		let minted = 0;
+		const fetchFn = async () => {
+			minted++;
+			return Response.json({ token: "t", expires_at: new Date(now + 3_600_000).toISOString(), permissions: { actions } });
+		};
+		const app = new GitHubApp({ appId: 1, privateKey }, fetchFn, () => now, new Map());
+		expect(await app.canWriteActions(7)).toBe(false);
+		actions = "write";
+		now += 30_000;
+		expect(await app.canWriteActions(7)).toBe(false);
+		now += 40_000;
+		expect(await app.canWriteActions(7)).toBe(true);
+		now += 120_000;
+		expect(await app.canWriteActions(7)).toBe(true);
+		expect(minted).toBe(2);
+	});
+
 	it("looks up a job's status in its repository, for org and personal installs alike", async () => {
 		const { calls, fetchFn } = fakeGitHub({
 			"POST /app/installations/7/access_tokens": tokenRoute,
@@ -119,7 +139,7 @@ describe("GitHubApp", () => {
 		});
 		const app = new GitHubApp({ appId: 1, privateKey }, fetchFn, Date.now, new Map());
 		const repo = { owner: "acme", repo: "app", installationId: 7 };
-		expect(await app.getJob(repo, 777)).toEqual({ status: "queued", name: "test" });
+		expect(await app.getJob(repo, 777)).toMatchObject({ status: "queued", name: "test" });
 		expect(calls[1]!.auth).toBe("Bearer inst-token");
 		expect(await app.getJob(repo, 778)).toBeNull();
 	});

@@ -7,6 +7,9 @@ export interface WorkflowJobEvent {
 	readonly workflow_job: {
 		readonly id: number;
 		readonly run_id: number;
+		readonly run_attempt?: number;
+		readonly head_branch?: string | null;
+		readonly head_sha?: string | null;
 		readonly name: string;
 		readonly workflow_name?: string | null;
 		readonly labels: readonly string[];
@@ -52,4 +55,50 @@ export interface WebhookDelivery {
 	readonly status_code: number;
 	readonly event: string;
 	readonly action: string | null;
+}
+
+/** The parts of a workflow run we read. */
+export interface WorkflowRun {
+	readonly id: number;
+	readonly name: string | null;
+	readonly display_title: string;
+	readonly event: string;
+	readonly status: string | null;
+	readonly conclusion: string | null;
+	readonly head_branch: string | null;
+	readonly head_sha: string;
+	readonly run_attempt?: number;
+	readonly created_at: string;
+	readonly run_started_at?: string;
+	readonly updated_at: string;
+	/** Empty for pull requests from forks. */
+	readonly pull_requests: readonly { readonly number: number }[] | null;
+}
+
+export interface WorkflowStep {
+	readonly number: number;
+	readonly name: string;
+	readonly status: string;
+	readonly conclusion: string | null;
+	readonly started_at?: string | null;
+	readonly completed_at?: string | null;
+}
+
+/** A job as GitHub's REST API returns it. */
+export interface WorkflowJob {
+	readonly id: number;
+	readonly run_id: number;
+	readonly run_attempt?: number;
+	readonly name: string;
+	readonly workflow_name?: string | null;
+	readonly head_branch?: string | null;
+	readonly head_sha?: string;
+	readonly labels: readonly string[];
+	readonly status: string;
+	readonly conclusion: string | null;
+	readonly created_at?: string;
+	readonly started_at: string | null;
+	readonly completed_at: string | null;
+	readonly runner_name: string | null;
+	readonly steps?: readonly WorkflowStep[];
 }

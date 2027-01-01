@@ -2,6 +2,7 @@ import { verifyWebhookSignature } from "./crypto";
 import type { WorkflowJobEvent } from "./github/types";
 import { type AppEnv, launchRequestFromEvent, ledgerStub, registryStub, runnerStub } from "./launch";
 import { routeJob } from "./routing";
+import { refreshRun } from "./runs";
 import { parseSettings } from "./settings";
 import { parseRunnerName, sizeByLabel } from "./sizes";
 
@@ -12,6 +13,18 @@ function text(status: number, body: string): Response {
 function timestamp(value: string | null | undefined): number | null {
 	const parsed = value ? Date.parse(value) : Number.NaN;
 	return Number.isFinite(parsed) ? parsed : null;
+}
+
+// GitHub marks a run complete shortly after it reports the last job.
+const RUN_SETTLE_MS = 3_000;
+
+function jobRun(event: WorkflowJobEvent) {
+	return {
+		runId: event.workflow_job.run_id,
+		runAttempt: event.workflow_job.run_attempt ?? 1,
+		workflowName: event.workflow_job.workflow_name ?? null,
+		repoFullName: event.repository.full_name,
+	};
 }
 
 /**
@@ -44,7 +57,7 @@ export async function handleWebhook(request: Request, env: AppEnv, ctx: Executio
 		case "in_progress":
 			return onInProgress(event, env);
 		case "completed":
-			return onCompleted(event, env, ctx);
+			return onCompleted(event, appId, env, ctx);
 		default:
 			return text(202, `ignored action ${event.action}`);
 	}
@@ -60,11 +73,26 @@ async function onQueued(event: WorkflowJobEvent, appId: number, env: AppEnv, ctx
 		parseSettings(env),
 	);
 	if (decision.kind === "ignore") return text(202, `ignored: ${decision.reason}`);
+	const run = jobRun(event);
+	if (decision.kind === "refuse") {
+		// Nothing else would say why the job never starts.
+		await ledgerStub(env).recordRefusal(
+			{
+				jobId: event.workflow_job.id,
+				repoFullName: run.repoFullName,
+				jobName: event.workflow_job.name,
+				runId: run.runId,
+				reason: decision.reason,
+			},
+			Date.now(),
+		);
+		return text(202, `refused: ${decision.reason}`);
+	}
 
 	const launch = launchRequestFromEvent(event, decision.size, appId);
 	if (!launch) return text(400, "missing installation");
 
-	await ledgerStub(env).recordQueued(launch, event.workflow_job.name, Date.now());
+	await ledgerStub(env).recordQueued(launch, event.workflow_job.name, Date.now(), run);
 	// Launch even when the row already existed: the launch is idempotent, and a redelivered webhook
 	// usually means the previous attempt did not finish.
 	ctx.waitUntil(
@@ -72,6 +100,26 @@ async function onQueued(event: WorkflowJobEvent, appId: number, env: AppEnv, ctx
 			.launch(launch)
 			.then((outcome) => console.log(`launch ${launch.runnerName}: ${outcome}`))
 			.catch((error: unknown) => console.error(`launch ${launch.runnerName} threw`, error)),
+	);
+	ctx.waitUntil(
+		ledgerStub(env)
+			.recordRun(
+				{
+					runId: run.runId,
+					appId,
+					installationId: launch.installationId,
+					owner: launch.owner,
+					repo: launch.repo,
+					repoFullName: launch.repoFullName,
+					attempt: run.runAttempt,
+					workflowName: run.workflowName,
+					branch: event.workflow_job.head_branch ?? null,
+					sha: event.workflow_job.head_sha ?? null,
+				},
+				Date.now(),
+			)
+			.then((fetchDetails) => (fetchDetails ? refreshRun(env, { ...launch, runId: run.runId }) : undefined))
+			.catch((error: unknown) => console.error(`recording run ${run.runId} failed`, error)),
 	);
 	return text(202, `launching ${launch.runnerName}`);
 }
@@ -86,25 +134,38 @@ async function onInProgress(event: WorkflowJobEvent, env: AppEnv): Promise<Respo
 			event.workflow_job.id,
 			event.workflow_job.name,
 			startedAt,
+			jobRun(event),
 		),
 		runnerStub(env, runner.jobId).markAssigned(),
 	]);
 	return text(202, "recorded");
 }
 
-async function onCompleted(event: WorkflowJobEvent, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
+async function onCompleted(
+	event: WorkflowJobEvent,
+	appId: number,
+	env: AppEnv,
+	ctx: ExecutionContext,
+): Promise<Response> {
 	const runner = parseRunnerName(event.workflow_job.runner_name);
 	const ourLabel = event.workflow_job.labels.map(sizeByLabel).find((size) => size !== undefined);
 	if (!runner && !ourLabel) return text(202, "not our job");
 
-	const { launched } = await ledgerStub(env).recordCompleted({
+	const run = jobRun(event);
+	const { launched, runActive } = await ledgerStub(env).recordCompleted({
 		runnerName: runner ? event.workflow_job.runner_name : null,
 		jobId: event.workflow_job.id,
 		jobName: event.workflow_job.name,
 		conclusion: event.workflow_job.conclusion,
 		startedAt: timestamp(event.workflow_job.started_at),
 		completedAt: timestamp(event.workflow_job.completed_at) ?? Date.now(),
+		run,
 	});
+	if (launched && !runActive && event.installation) {
+		const { owner, name } = event.repository;
+		const ref = { runId: run.runId, appId, installationId: event.installation.id, owner: owner.login, repo: name };
+		ctx.waitUntil(refreshRun(env, ref, RUN_SETTLE_MS));
+	}
 
 	// Cancelled before any runner took it: the runner launched for it is probably idle. Free it now
 	// rather than paying for it until the idle timeout.

@@ -10,7 +10,7 @@ export const CLOUDFLARE_RATES = {
 
 /**
  * Upper-bound Cloudflare cost for a container that ran `seconds`, assuming `cpuUtilisation`
- * (0–1) of its vCPUs were busy throughout. We cannot observe real CPU usage, so the status page
+ * (0–1) of its vCPUs were busy throughout. We cannot observe real CPU usage, so the dashboard
  * uses 1 (the worst case) to keep comparisons conservative.
  */
 export function cloudflareCostUsd(size: RunnerSize, seconds: number, cpuUtilisation = 1): number {

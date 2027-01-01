@@ -1,4 +1,6 @@
-/** Minimal server-rendered pages for setup and status. No client-side framework needed. */
+import { STYLES } from "./styles";
+
+/** Minimal server-rendered pages. No client-side framework needed. */
 
 export function escapeHtml(value: unknown): string {
 	return String(value ?? "")
@@ -32,34 +34,18 @@ export function html(strings: TemplateStringsArray, ...values: unknown[]): RawHt
 	return new RawHtml(out);
 }
 
-const STYLES = `
-:root { --bg: #fafaf9; --fg: #1c1917; --muted: #78716c; --line: #e7e5e4; --accent: #c2410c; --card: #ffffff; --ok: #15803d; --bad: #b91c1c; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #1c1917; --fg: #f5f5f4; --muted: #a8a29e; --line: #44403c; --accent: #fb923c; --card: #292524; --ok: #4ade80; --bad: #f87171; }
+export interface PageOptions {
+	readonly status?: number;
+	/** Goes above the content, outside its width limit. */
+	readonly header?: RawHtml;
+	/** Runs after the page has loaded. */
+	readonly script?: string;
+	/** Ask the page's script to keep the content up to date. */
+	readonly refresh?: boolean;
 }
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 64px; }
-h1 { font-size: 1.5rem; margin: 0 0 4px; }
-h2 { font-size: 1.1rem; margin: 32px 0 8px; }
-p, li { color: var(--fg); }
-.muted { color: var(--muted); }
-a { color: var(--accent); }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; margin: 12px 0; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
-.stat b { display: block; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
-.table-wrap { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; font-size: 0.9rem; }
-th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.ok { color: var(--ok); } .bad { color: var(--bad); }
-label { display: block; margin: 8px 0 4px; font-weight: 600; }
-input[type=text] { width: 100%; max-width: 360px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
-button { margin-top: 12px; padding: 8px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
-code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }
-`;
 
-export function page(title: string, body: RawHtml, status = 200): Response {
+export function page(title: string, body: RawHtml, options: PageOptions | number = {}): Response {
+	const { status = 200, header, script, refresh } = typeof options === "number" ? { status: options } : options;
 	const document = html`<!doctype html>
 <html lang="en">
 <head>
@@ -69,15 +55,16 @@ export function page(title: string, body: RawHtml, status = 200): Response {
 <title>${title}</title>
 <style>${raw(STYLES)}</style>
 </head>
-<body><main>${body}</main></body>
+<body${refresh ? raw(" data-refresh") : ""}>${header ?? ""}<main>${body}</main>${script ? html`<script>${raw(script)}</script>` : ""}</body>
 </html>`;
-	return new Response(document.value, {
-		status,
-		headers: {
-			"Content-Type": "text/html; charset=utf-8",
-			"Cache-Control": "no-store",
-			"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action https://github.com 'self'",
-			"Referrer-Policy": "no-referrer",
-		},
-	});
+	return new Response(document.value, { status, headers: PAGE_HEADERS });
 }
+
+export const PAGE_HEADERS = {
+	"Content-Type": "text/html; charset=utf-8",
+	"Cache-Control": "no-store",
+	"Content-Security-Policy":
+		"default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action https://github.com 'self'; frame-ancestors 'none'; base-uri 'none'",
+	"Referrer-Policy": "no-referrer",
+	"X-Content-Type-Options": "nosniff",
+};

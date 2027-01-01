@@ -64,6 +64,7 @@ function setup() {
 	let alarm: number | null = null;
 	const container = new FakeContainer();
 	const ledger = {
+		getSettings: vi.fn(async (): Promise<Record<string, number>> => ({})),
 		markLaunchAttempt: vi.fn(async () => ({ attempts: 1, createdAt: Date.now() })),
 		claimSlot: vi.fn(async () => true),
 		markRunning: vi.fn(async () => ({ cancelled: false })),
@@ -180,6 +181,23 @@ describe("JobRunner", () => {
 		expect(ledger.markLaunchFailed).toHaveBeenCalledWith("cf-4cpu-7", "all 3 cf-4cpu runners are busy", false);
 		expect(github.generateJitConfig).not.toHaveBeenCalled();
 		expect(container.start).not.toHaveBeenCalled();
+	});
+
+	it("goes by the job time set on the dashboard, and ends nothing when it cannot be read", async () => {
+		const { create, container, ledger } = setup();
+		ledger.getSettings.mockResolvedValue({ MAX_JOB_MINUTES: 600 });
+		const runner = await create({ MAX_JOB_MINUTES: "360" });
+		await runner.launch(REQUEST);
+		await runner.markAssigned();
+		vi.advanceTimersByTime(400 * MINUTE);
+		await runner.alarm();
+		ledger.getSettings.mockRejectedValueOnce(new Error("ledger unavailable"));
+		await runner.alarm();
+		expect(container.signal).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(201 * MINUTE);
+		await runner.alarm();
+		expect(ledger.noteStopReason).toHaveBeenCalledWith("cf-4cpu-7", "max-runtime");
+		expect(container.signal).toHaveBeenCalledWith(15);
 	});
 
 	it("starts one container for concurrent and repeated launches", async () => {

@@ -1,11 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { GitHubApiError, GitHubApp, type JobStatus, isBusyRunnerError } from "../github/client";
-import type { RunnerTarget } from "../github/types";
-import { type AppEnv, type LaunchRequest, ledgerStub, registryStub, runnerTargetFor, withObjects } from "../launch";
+import { GitHubApiError, GitHubApp, isBusyRunnerError } from "../github/client";
+import type { RunnerTarget, WorkflowJob } from "../github/types";
+import { type AppEnv, type LaunchRequest, ledgerStub, loadSettings, registryStub, runnerTargetFor, withObjects } from "../launch";
 import { relaunchRequest, shouldRelaunch, shouldRelaunchAfterIdleStop } from "../relaunch";
-import { parseSettings } from "../settings";
 import { DEFAULT_RUNNER_LABELS, sizeByLabel } from "../sizes";
 import { decideWatchdog } from "../watchdog";
+import { RUNNER_VERSION_DEPRECATED_EXIT_CODE } from "./job-ledger";
 
 /**
  * Phases of one job's runner, stored in the Durable Object:
@@ -39,9 +39,6 @@ interface LaunchState {
 export type LaunchOutcome = "started" | "already-started" | "retry-later" | "gave-up";
 
 const STATE_KEY = "cf-actions:launch";
-// Exit code the runner uses (with ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE=1) when GitHub
-// refuses its version. The image needs rebuilding with a newer runner.
-const RUNNER_VERSION_DEPRECATED_EXIT_CODE = 7;
 // Keep retrying while GitHub keeps the job queued (it gives up after 24 hours); a job usually
 // waits this long only because every instance of its size is busy.
 const LAUNCH_RETRY_WINDOW_MS = 3 * 60 * 60_000;
@@ -227,7 +224,7 @@ export class JobRunner extends DurableObject<Env> {
 	}
 
 	/** The job's status from GitHub: null if it no longer exists, undefined if the lookup failed. */
-	private async lookUpJob(request: LaunchRequest): Promise<JobStatus | null | undefined> {
+	private async lookUpJob(request: LaunchRequest): Promise<WorkflowJob | null | undefined> {
 		try {
 			const github = await this.github(request.appId);
 			return await github.getJob(request, request.jobId);
@@ -274,7 +271,7 @@ export class JobRunner extends DurableObject<Env> {
 			if (prior?.runnerId !== undefined) await github.deleteRunner(target, prior.runnerId);
 
 			// Checked before registering, so a job waiting for a slot leaves nothing behind on GitHub.
-			const { maxRunnersPerSize } = parseSettings(this.app);
+			const { maxRunnersPerSize } = await loadSettings(this.app);
 			if (!(await ledger.claimSlot(request.runnerName, request.size, maxRunnersPerSize))) {
 				throw new Error(`all ${maxRunnersPerSize} ${request.size} runners are busy`);
 			}
@@ -308,7 +305,7 @@ export class JobRunner extends DurableObject<Env> {
 	}
 
 	private async registerRunner(github: GitHubApp, target: RunnerTarget, request: LaunchRequest) {
-		const settings = parseSettings(this.app);
+		const settings = await loadSettings(this.app);
 		const labels = [...DEFAULT_RUNNER_LABELS, request.size];
 		// Repository runners always belong to the default group; groups are an organisation feature.
 		const group = target.kind === "org" ? settings.runnerGroupId : 1;
@@ -392,7 +389,7 @@ export class JobRunner extends DurableObject<Env> {
 		}
 		if (state.startedAt === undefined) return;
 
-		const settings = parseSettings(this.app);
+		const settings = await loadSettings(this.app);
 		const decision = decideWatchdog({
 			now: Date.now(),
 			startedAt: state.startedAt,
@@ -520,7 +517,7 @@ export class JobRunner extends DurableObject<Env> {
 			return "stopped";
 		}
 		if (this.container.running) {
-			const maxJobMs = parseSettings(this.app).maxJobMs;
+			const maxJobMs = (await loadSettings(this.app)).maxJobMs;
 			if (state.startedAt === undefined || Date.now() - state.startedAt <= maxJobMs) return "running";
 			await this.container.destroy();
 			await this.recordStopped(null, "max-runtime", Date.now());
