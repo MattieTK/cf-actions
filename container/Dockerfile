@@ -10,8 +10,8 @@ ARG DEBIAN_FRONTEND=noninteractive
 # Keep in step with https://github.com/actions/runner/releases. GitHub stops sending jobs to
 # runners more than 30 days out of date; the runner self-updates when it can, at the cost of
 # a slower start, so redeploying periodically keeps start-up fast.
-ARG RUNNER_VERSION=2.338.0
-ARG RUNNER_SHA256=af4b794c1bc41d73d40535e3fe092a39f9679cd8d965954c2aca25a05ca41d32
+ARG RUNNER_VERSION=2.339.1
+ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 
 # Tools most workflows assume exist on a GitHub-hosted Ubuntu runner.
 RUN apt-get update \
