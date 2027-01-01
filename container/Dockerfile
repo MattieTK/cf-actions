@@ -7,9 +7,8 @@
 FROM ubuntu:24.04
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Keep in step with https://github.com/actions/runner/releases. GitHub stops sending jobs to
-# runners more than 30 days out of date; the runner self-updates when it can, at the cost of
-# a slower start, so redeploying periodically keeps start-up fast.
+# GitHub stops giving jobs to old runners, about 30 days after a newer one comes out.
+# .github/workflows/update-runner.yml proposes each new version; `pnpm update-runner` does it by hand.
 ARG RUNNER_VERSION=2.339.1
 ARG RUNNER_SHA256=54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f
 
