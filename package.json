@@ -10,6 +10,7 @@
     "dev": "cf dev",
     "deploy": "cf deploy",
     "setup-worker": "node scripts/setup-worker.mjs",
+    "update-runner": "node scripts/update-runner.mjs",
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit",
     "test": "vitest run",
