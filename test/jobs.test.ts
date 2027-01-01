@@ -87,6 +87,16 @@ describe("buildJobs", () => {
 		expect(jobs[0]!.runner.runnerName).toBe("cf-2cpu-2");
 	});
 
+	it("counts a swapped runner only for the job that ran on it, and an unused one for the job it was for", () => {
+		const [first, second] = buildJobs([
+			unused(1, { runnerName: "cf-2cpu-1-idle", createdAt: T0 - 1, startedAt: T0, stoppedAt: T0 + 9_000 }),
+			runner(1, { assignedJobId: 2 }),
+			runner(2, { assignedJobId: 1 }),
+		]);
+		expect(first!.runners.map((row) => row.runnerName)).toEqual(["cf-2cpu-1-idle", "cf-2cpu-2"]);
+		expect(second!.runners.map((row) => row.runnerName)).toEqual(["cf-2cpu-1"]);
+	});
+
 	it("measures the wait from the launch that was for the approved job, not the first one", () => {
 		const first = unused(1, { status: "stopped", startedAt: T0, stoppedAt: T0 + 600_000, stopReason: "idle-timeout" });
 		const second = runner(1, { runnerName: "cf-2cpu-1-2", createdAt: T0 + 3_600_000, jobStartedAt: T0 + 3_609_000 });

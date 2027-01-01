@@ -51,7 +51,7 @@ export interface Job {
 	readonly completedAt: number | null;
 	/** The runner that ran it, or the latest one launched for it. */
 	readonly runner: RunnerRecord;
-	/** Every runner that started for this job or ran it, including ones that were never used. */
+	/** The runner that ran it, and any launched for it that never ran a job. */
 	readonly runners: readonly RunnerRecord[];
 }
 
@@ -88,7 +88,8 @@ export function buildJobs(records: readonly RunnerRecord[]): Job[] {
 		const ran = ranOn.get(jobId);
 		const own = (launched.get(jobId) ?? []).toSorted((a, b) => a.createdAt - b.createdAt);
 		const latest = own.at(-1) ?? ran!;
-		const swapped = ran !== undefined && ran.jobId !== jobId;
+		// A runner that took another job counts there, or swapped jobs would each pay for both.
+		const unused = own.filter((row) => row.assignedJobId === null);
 		// A job that waited for approval was ready when its last launch was requested.
 		const queuedAt = own.findLast((row) => ran?.jobStartedAt == null || row.createdAt <= ran.jobStartedAt)?.createdAt;
 		jobs.push({
@@ -104,7 +105,7 @@ export function buildJobs(records: readonly RunnerRecord[]): Job[] {
 			startedAt: ran?.jobStartedAt ?? null,
 			completedAt: ran?.jobCompletedAt ?? null,
 			runner: ran ?? latest,
-			runners: swapped ? [...own, ran] : own,
+			runners: ran ? [...unused, ran] : unused,
 		});
 	}
 	return jobs.toSorted((a, b) => a.queuedAt - b.queuedAt || a.jobId - b.jobId);
@@ -165,14 +166,14 @@ export interface Stats {
 	readonly githubUsd: number;
 }
 
-/** Costs cover each job's own launches, so a runner that was started and never used still counts. */
+/** Costs include runners that were started for a job and never used. */
 export function statsFor(jobs: readonly Job[], now: number): Stats {
 	const count = (...states: JobState[]) => jobs.filter((job) => states.includes(job.state)).length;
 	const passed = count("passed");
 	const failed = count("failed", "stuck");
 	const durations = present(jobs.map(jobSeconds));
 	const waits = present(jobs.map(waitSeconds));
-	const costs = [...new Set(jobs.flatMap((job) => job.runners))].map((record) => runnerCost(record, now));
+	const costs = jobs.flatMap((job) => job.runners).map((record) => runnerCost(record, now));
 	const sum = (pick: (cost: RunnerCost) => number) => costs.reduce((total, cost) => total + pick(cost), 0);
 	return {
 		jobs: jobs.length,
