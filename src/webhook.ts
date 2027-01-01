@@ -1,6 +1,6 @@
 import { verifyWebhookSignature } from "./crypto";
 import type { WorkflowJobEvent } from "./github/types";
-import { launchRequestFromEvent, ledgerStub, registryStub, runnerStub } from "./launch";
+import { type AppEnv, launchRequestFromEvent, ledgerStub, registryStub, runnerStub } from "./launch";
 import { routeJob } from "./routing";
 import { parseSettings } from "./settings";
 import { parseRunnerName, sizeByLabel } from "./sizes";
@@ -19,7 +19,7 @@ function timestamp(value: string | null | undefined): number | null {
  * continue in the background after we reply; the ledger row written first lets the backstop
  * finish any launch that does not complete.
  */
-export async function handleWebhook(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+export async function handleWebhook(request: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
 	if (request.method !== "POST") return text(405, "method not allowed");
 
 	// GitHub names the App a delivery belongs to, which tells us whose secret to verify with.
@@ -50,7 +50,7 @@ export async function handleWebhook(request: Request, env: Env, ctx: ExecutionCo
 	}
 }
 
-async function onQueued(event: WorkflowJobEvent, appId: number, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function onQueued(event: WorkflowJobEvent, appId: number, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
 	const decision = routeJob(
 		{
 			labels: event.workflow_job.labels,
@@ -68,7 +68,7 @@ async function onQueued(event: WorkflowJobEvent, appId: number, env: Env, ctx: E
 	// Launch even when the row already existed: the launch is idempotent, and a redelivered webhook
 	// usually means the previous attempt did not finish.
 	ctx.waitUntil(
-		runnerStub(env, launch.size, launch.jobId)
+		runnerStub(env, launch.jobId)
 			.launch(launch)
 			.then((outcome) => console.log(`launch ${launch.runnerName}: ${outcome}`))
 			.catch((error: unknown) => console.error(`launch ${launch.runnerName} threw`, error)),
@@ -76,7 +76,7 @@ async function onQueued(event: WorkflowJobEvent, appId: number, env: Env, ctx: E
 	return text(202, `launching ${launch.runnerName}`);
 }
 
-async function onInProgress(event: WorkflowJobEvent, env: Env): Promise<Response> {
+async function onInProgress(event: WorkflowJobEvent, env: AppEnv): Promise<Response> {
 	const runner = parseRunnerName(event.workflow_job.runner_name);
 	if (!runner) return text(202, "not our runner");
 	const startedAt = timestamp(event.workflow_job.started_at) ?? Date.now();
@@ -87,12 +87,12 @@ async function onInProgress(event: WorkflowJobEvent, env: Env): Promise<Response
 			event.workflow_job.name,
 			startedAt,
 		),
-		runnerStub(env, runner.size.label, runner.jobId).markAssigned(),
+		runnerStub(env, runner.jobId).markAssigned(),
 	]);
 	return text(202, "recorded");
 }
 
-async function onCompleted(event: WorkflowJobEvent, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function onCompleted(event: WorkflowJobEvent, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
 	const runner = parseRunnerName(event.workflow_job.runner_name);
 	const ourLabel = event.workflow_job.labels.map(sizeByLabel).find((size) => size !== undefined);
 	if (!runner && !ourLabel) return text(202, "not our job");
@@ -110,7 +110,7 @@ async function onCompleted(event: WorkflowJobEvent, env: Env, ctx: ExecutionCont
 	// rather than paying for it until the idle timeout.
 	if (!runner && ourLabel && launched) {
 		ctx.waitUntil(
-			runnerStub(env, ourLabel.label, event.workflow_job.id)
+			runnerStub(env, event.workflow_job.id)
 				.cancelIfIdle()
 				.catch((error: unknown) => console.error(`cancelIfIdle for job ${event.workflow_job.id} failed`, error)),
 		);

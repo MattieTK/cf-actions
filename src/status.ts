@@ -1,7 +1,8 @@
+import { webhookWarning } from "./auth";
 import { cloudflareCostUsd, githubCostUsd } from "./cost";
 import type { RunnerRecord } from "./durable/job-ledger";
 import { html, page } from "./html";
-import { ledgerStub } from "./launch";
+import { type AppEnv, ledgerStub } from "./launch";
 import { sizeByLabel } from "./sizes";
 
 export interface RunnerCost {
@@ -75,7 +76,7 @@ function statusCell(record: RunnerRecord) {
 	return html`<span class="${cls}">${record.status}${conclusion}</span>`;
 }
 
-export async function statusPage(env: Env, now = Date.now()): Promise<Response> {
+export async function statusPage(request: Request, env: AppEnv, now = Date.now()): Promise<Response> {
 	const ledger = ledgerStub(env);
 	const [recent, month] = await Promise.all([
 		ledger.listRecent(100),
@@ -88,6 +89,7 @@ export async function statusPage(env: Env, now = Date.now()): Promise<Response> 
 		"cf-actions status",
 		html`<h1>cf-actions</h1>
 <p class="muted">GitHub Actions jobs on Cloudflare Containers. <a href="/setup">Setup</a></p>
+${webhookWarning(request)}
 <h2>Last 30 days</h2>
 <div class="stats">
 <div class="card stat"><span class="muted">Runners launched</span><b>${summary.runners}</b></div>

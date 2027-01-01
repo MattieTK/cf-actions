@@ -1,5 +1,22 @@
 import type { RunnerTarget, WorkflowJobEvent } from "./github/types";
-import { type RunnerSize, type SizeLabel, runnerNameFor, runnerObjectName, sizeByLabel } from "./sizes";
+import type { AppRegistry } from "./durable/app-registry";
+import type { JobLedger } from "./durable/job-ledger";
+import type { JobRunner } from "./durable/runner";
+import { type RunnerSize, type SizeLabel, runnerNameFor, runnerObjectName } from "./sizes";
+
+/** The Worker's own Durable Objects, taken from `ctx.exports`. */
+export interface OwnObjects {
+	readonly JobRunner: DurableObjectNamespace<JobRunner>;
+	readonly AppRegistry: DurableObjectNamespace<AppRegistry>;
+	readonly JobLedger: DurableObjectNamespace<JobLedger>;
+}
+
+/** The configured environment plus the Worker's own Durable Objects. */
+export type AppEnv = Env & { readonly objects: OwnObjects };
+
+export function withObjects(env: Env, objects: OwnObjects): AppEnv {
+	return { ...env, objects };
+}
 
 /** Everything a Runner Durable Object needs to start a runner. Persisted in the ledger so the
  * backstop can re-drive a launch without the original webhook. */
@@ -45,18 +62,16 @@ export function runnerTargetFor(request: LaunchRequest): RunnerTarget {
 		: { kind: "repo", owner: request.owner, repo: request.repo, installationId: request.installationId };
 }
 
-export function runnerStub(env: Env, sizeLabel: SizeLabel, jobId: number) {
-	const size = sizeByLabel(sizeLabel);
-	if (!size) throw new Error(`Unknown size ${sizeLabel}`);
-	return env[size.binding].getByName(runnerObjectName(jobId));
+export function runnerStub(env: AppEnv, jobId: number) {
+	return env.objects.JobRunner.getByName(runnerObjectName(jobId));
 }
 
-export function ledgerStub(env: Env) {
-	return env.JOB_LEDGER.getByName("default");
+export function ledgerStub(env: AppEnv) {
+	return env.objects.JobLedger.getByName("default");
 }
 
-export function registryStub(env: Env) {
-	return env.APP_REGISTRY.getByName("default");
+export function registryStub(env: AppEnv) {
+	return env.objects.AppRegistry.getByName("default");
 }
 
 /** Copies only the launch fields out of a larger object (such as a ledger record). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { requireAdmin } from "../src/auth";
+import { requireAccess } from "../src/auth";
 import { escapeHtml, html, raw } from "../src/html";
 import { buildAppManifest, isValidAppName, isValidLogin, manifestFormAction } from "../src/manifest";
 
@@ -44,23 +44,26 @@ describe("buildAppManifest", () => {
 	});
 });
 
-describe("requireAdmin", () => {
-	const withAuth = (value?: string) =>
-		new Request("https://x/", value ? { headers: { Authorization: value } } : undefined);
-	const basic = (user: string, password: string) => `Basic ${btoa(`${user}:${password}`)}`;
+describe("requireAccess", () => {
+	const access = { aud: "app", getIdentity: async () => undefined } as CloudflareAccessContext;
 
-	it("lets the right password through with any username", () => {
-		expect(requireAdmin(withAuth(basic("anyone", "s3cret")), "s3cret")).toBeNull();
+	it("lets in visitors Access has signed in", () => {
+		expect(requireAccess(new Request("https://ci.example.workers.dev/"), access)).toBeNull();
 	});
 
-	it("challenges missing or wrong credentials", () => {
-		expect(requireAdmin(withAuth(), "s3cret")?.status).toBe(401);
-		expect(requireAdmin(withAuth(basic("admin", "nope")), "s3cret")?.status).toBe(401);
-		expect(requireAdmin(withAuth("Basic !!!"), "s3cret")?.status).toBe(401);
+	it("stays closed without Access and says how to turn it on", async () => {
+		const response = requireAccess(new Request("https://ci.example.workers.dev/setup"), undefined);
+		expect(response?.status).toBe(403);
+		expect(await response?.text()).toContain("ci.example.workers.dev/webhook");
 	});
 
-	it("refuses to run without a configured token", () => {
-		expect(requireAdmin(withAuth(basic("admin", "")), "")?.status).toBe(503);
+	it("does not trust an Access header the visitor sent", () => {
+		const request = new Request("https://ci.example.workers.dev/", { headers: { "Cf-Access-Jwt-Assertion": "x" } });
+		expect(requireAccess(request, undefined)?.status).toBe(403);
+	});
+
+	it("is open under cf dev", () => {
+		expect(requireAccess(new Request("http://localhost:8787/"), undefined)).toBeNull();
 	});
 });
 

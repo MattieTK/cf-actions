@@ -9,13 +9,11 @@
   "scripts": {
     "dev": "cf dev",
     "deploy": "cf deploy",
+    "setup-worker": "node scripts/setup-worker.mjs",
     "types": "cf workers types",
     "typecheck": "cf workers types && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
-  },
-  "dependencies": {
-    "@cloudflare/containers": "0.3.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.4.0",
@@ -33,9 +31,6 @@
   },
   "cloudflare": {
     "bindings": {
-      "ADMIN_TOKEN": {
-        "description": "Password for the `/setup` and status pages (HTTP basic auth, any username). Generate one with `openssl rand -hex 32`."
-      },
       "ENCRYPTION_KEY": {
         "description": "Encrypts the GitHub App private key at rest. Generate with `openssl rand -hex 32` and **do not change it after setup**."
       }

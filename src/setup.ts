@@ -1,7 +1,8 @@
+import { webhookWarning } from "./auth";
 import type { AppSummary, SetupTarget } from "./durable/app-registry";
 import { convertManifestCode } from "./github/client";
 import { html, page, raw } from "./html";
-import { registryStub } from "./launch";
+import { type AppEnv, registryStub } from "./launch";
 import { buildAppManifest, isValidAppName, isValidLogin, manifestFormAction } from "./manifest";
 import { randomToken } from "./crypto";
 
@@ -19,13 +20,14 @@ function appList(apps: AppSummary[]) {
 	)}</tbody></table></div>`;
 }
 
-export async function setupPage(env: Env): Promise<Response> {
+export async function setupPage(request: Request, env: AppEnv): Promise<Response> {
 	const apps = await registryStub(env).listApps();
 	const suggestedName = `cf-actions-${randomToken(4).toLowerCase().replace(/[^a-z0-9]/g, "")}`.slice(0, 34);
 	return page(
 		"cf-actions setup",
 		html`<h1>cf-actions setup</h1>
 <p class="muted">Create a private GitHub App connected to this Worker, then install it on the repositories whose jobs should run here.</p>
+${webhookWarning(request)}
 <h2>Registered Apps</h2>
 ${appList(apps)}
 <h2>Create a GitHub App</h2>
@@ -43,7 +45,7 @@ Organisations: it asks only for <code>Self-hosted runners: write</code>. Either 
 	);
 }
 
-export async function startSetup(request: Request, env: Env): Promise<Response> {
+export async function startSetup(request: Request, env: AppEnv): Promise<Response> {
 	const form = await request.formData();
 	const account = String(form.get("account") ?? "user");
 	const org = String(form.get("org") ?? "").trim();
@@ -73,15 +75,15 @@ export async function startSetup(request: Request, env: Env): Promise<Response> 
 	);
 }
 
-export async function completeSetup(request: Request, env: Env): Promise<Response> {
+export async function completeSetup(request: Request, env: AppEnv): Promise<Response> {
 	const url = new URL(request.url);
 	const code = url.searchParams.get("code");
 	const state = url.searchParams.get("state");
 	if (!code || !state) return page("Setup failed", html`<h1>Missing code or state</h1>`, 400);
 
 	const registry = registryStub(env);
-	// The state was created behind admin auth and is single-use, so a valid one proves this
-	// callback continues a setup an admin started.
+	// The state is single-use and was created by a signed-in admin, so a valid one proves this
+	// callback continues a setup that was started here.
 	const target = await registry.consumeSetupState(state);
 	if (!target) {
 		return page("Setup failed", html`<h1>Setup link expired or already used</h1><p><a href="/setup">Start again</a></p>`, 400);

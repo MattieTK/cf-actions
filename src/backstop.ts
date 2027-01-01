@@ -1,6 +1,6 @@
 import { GitHubApp } from "./github/client";
 import type { WebhookDelivery } from "./github/types";
-import { ledgerStub, pickLaunchRequest, registryStub, runnerStub } from "./launch";
+import { type AppEnv, ledgerStub, pickLaunchRequest, registryStub, runnerStub } from "./launch";
 import { parseSettings } from "./settings";
 
 const MINUTE_MS = 60_000;
@@ -38,7 +38,7 @@ export function selectRedeliveries(
 	return selected;
 }
 
-async function redeliverFailedWebhooks(env: Env, now: number): Promise<void> {
+async function redeliverFailedWebhooks(env: AppEnv, now: number): Promise<void> {
 	const registry = registryStub(env);
 	for (const summary of await registry.listApps()) {
 		try {
@@ -54,10 +54,10 @@ async function redeliverFailedWebhooks(env: Env, now: number): Promise<void> {
 	}
 }
 
-async function redriveStuckLaunches(env: Env, now: number): Promise<void> {
+async function redriveStuckLaunches(env: AppEnv, now: number): Promise<void> {
 	for (const record of await ledgerStub(env).listStuckPending(now - PENDING_GRACE_MS, now)) {
 		try {
-			const outcome = await runnerStub(env, record.size, record.jobId).launch(pickLaunchRequest(record));
+			const outcome = await runnerStub(env, record.jobId).launch(pickLaunchRequest(record));
 			console.log(`re-drove ${record.runnerName}: ${outcome}`);
 		} catch (error) {
 			console.error(`re-drive of ${record.runnerName} failed`, error);
@@ -65,11 +65,11 @@ async function redriveStuckLaunches(env: Env, now: number): Promise<void> {
 	}
 }
 
-async function reconcileOverdueRunners(env: Env, now: number): Promise<void> {
+async function reconcileOverdueRunners(env: AppEnv, now: number): Promise<void> {
 	const { maxJobMs } = parseSettings(env);
 	for (const record of await ledgerStub(env).listOverdueRunning(now - maxJobMs - OVERDUE_GRACE_MS)) {
 		try {
-			await runnerStub(env, record.size, record.jobId).reconcile();
+			await runnerStub(env, record.jobId).reconcile(record.runnerName);
 		} catch (error) {
 			console.error(`reconcile of ${record.runnerName} failed`, error);
 		}
@@ -77,7 +77,7 @@ async function reconcileOverdueRunners(env: Env, now: number): Promise<void> {
 }
 
 /** Runs every minute from the cron trigger. Each step is independent and failure-tolerant. */
-export async function runBackstop(env: Env, now = Date.now()): Promise<void> {
+export async function runBackstop(env: AppEnv, now = Date.now()): Promise<void> {
 	await Promise.allSettled([
 		redeliverFailedWebhooks(env, now),
 		redriveStuckLaunches(env, now),

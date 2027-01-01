@@ -95,6 +95,61 @@ describe("JobLedger", () => {
 		expect(await stub.get("cf-2cpu-1")).toMatchObject({ status: "pending", error: "no capacity" });
 	});
 
+	it("limits how many runners of a size hold a slot, and frees slots as runners end", async () => {
+		const stub = ledger();
+		for (const id of [1, 2, 3, 4]) await stub.recordQueued(request(id), "test", T0);
+		const claim = (id: number, size = "cf-2cpu") => stub.claimSlot(`cf-2cpu-${id}`, size, 2);
+		// Claimed together, as a burst of webhooks would.
+		expect(await Promise.all([claim(1), claim(2), claim(3)])).toEqual([true, true, false]);
+		expect(await claim(1)).toBe(true); // already holds one
+		expect(await claim(4, "cf-4cpu")).toBe(true); // sizes are counted separately
+
+		await stub.markRunning("cf-2cpu-1", 77, T0);
+		expect(await claim(3)).toBe(false);
+		await stub.markStopped("cf-2cpu-1", { stoppedAt: T0 + 10, exitCode: 0, reason: "exit" });
+		expect(await claim(3)).toBe(true);
+
+		// A failed launch gives its slot up until it is retried.
+		await stub.markLaunchFailed("cf-2cpu-2", "boom", false);
+		await stub.recordQueued(request(5), "test", T0);
+		expect(await claim(5)).toBe(true);
+		expect(await claim(2)).toBe(false);
+	});
+
+	it("keeps the slot of a cancelled job whose container is still running", async () => {
+		const stub = ledger();
+		for (const id of [1, 2]) await stub.recordQueued(request(id), "test", T0);
+		await stub.claimSlot("cf-2cpu-1", "cf-2cpu", 1);
+		await stub.recordCompleted({ runnerName: null, jobId: 1, jobName: "test", conclusion: "cancelled", startedAt: null, completedAt: T0 + 5 });
+		await stub.markRunning("cf-2cpu-1", 77, T0 + 10);
+		expect(await stub.claimSlot("cf-2cpu-2", "cf-2cpu", 1)).toBe(false);
+		await stub.markStopped("cf-2cpu-1", { stoppedAt: T0 + 20, exitCode: 0, reason: "exit" });
+		expect(await stub.claimSlot("cf-2cpu-2", "cf-2cpu", 1)).toBe(true);
+	});
+
+	it("puts a runner whose container never started back in the queue", async () => {
+		const stub = ledger();
+		await stub.recordQueued(request(1), "test", T0);
+		await stub.markRunning("cf-2cpu-1", 77, T0 + 10);
+		await stub.markStartFailed("cf-2cpu-1", "no capacity", false);
+		expect(await stub.get("cf-2cpu-1")).toMatchObject({ status: "pending", startedAt: null, runnerId: null, error: "no capacity" });
+		await stub.markRunning("cf-2cpu-1", 78, T0 + 20);
+		await stub.markStartFailed("cf-2cpu-1", "no capacity", true);
+		expect((await stub.get("cf-2cpu-1"))!.status).toBe("failed");
+	});
+
+	it("closes a lost row at the best known time without overwriting a real stop", async () => {
+		const stub = ledger();
+		for (const id of [1, 2]) await stub.recordQueued(request(id), "test", T0);
+		await stub.markRunning("cf-2cpu-1", 77, T0 + 10);
+		await stub.recordCompleted({ runnerName: "cf-2cpu-1", jobId: 1, jobName: "test", conclusion: "success", startedAt: T0 + 20, completedAt: T0 + 80 });
+		await stub.markLost("cf-2cpu-1");
+		expect(await stub.get("cf-2cpu-1")).toMatchObject({ status: "stopped", stoppedAt: T0 + 80, stopReason: "lost" });
+		await stub.markStopped("cf-2cpu-2", { stoppedAt: T0 + 5, exitCode: 0, reason: "exit" });
+		await stub.markLost("cf-2cpu-2");
+		expect(await stub.get("cf-2cpu-2")).toMatchObject({ stoppedAt: T0 + 5, stopReason: "exit" });
+	});
+
 	it("marks running, and recovers failed rows whose container did start", async () => {
 		const stub = ledger();
 		await stub.recordQueued(request(1), "test", T0);

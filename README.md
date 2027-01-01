@@ -22,7 +22,7 @@ It is not worth it when:
 
 - **The repository is public.** GitHub-hosted runners are free for public repos, and self-hosted runners on public repos let anyone who opens a pull request run code on them. Public repos are refused by default.
 - **You are within GitHub's included minutes** (2,000–3,000 a month on most plans).
-- **A job needs more than 4 vCPU / 12 GiB / 20 GB disk, or arm64.** Cloudflare Containers do not offer either.
+- **A job needs more than 4 vCPU / 12 GiB / 20 GB disk, or arm64.** `cf-4cpu` is the largest size here, and Cloudflare Containers are amd64 only.
 - **A job depends heavily on tools preinstalled on `ubuntu-latest`.** This image is about 1.65 GB rather than GitHub's ~60 GB. It includes git, the GitHub CLI, Docker, build-essential and Python 3. Jobs that need other tools spend extra time installing them on every run.
 
 The status page shows, for each job, the most it could have cost on Cloudflare next to what GitHub would have charged, so you can check these numbers against your own workloads.
@@ -30,7 +30,7 @@ The status page shows, for each job, the most it could have cost on Cloudflare n
 ## How it works
 
 ```
-GitHub ──workflow_job webhook──▶ Worker ──▶ Runner Durable Object (one per job)
+GitHub ──workflow_job webhook──▶ Worker ──▶ JobRunner Durable Object (one per job)
                                    │              └─▶ Container: dockerd + GitHub runner (--jitconfig)
                                    ├──▶ AppRegistry DO (GitHub App credentials, encrypted)
                                    ├──▶ JobLedger DO (history for the status page and the backstop)
@@ -55,11 +55,15 @@ Each attempt has its own row on the status page, so the idle time of the first r
 
 ## Install
 
-You need a Cloudflare account on the Workers Paid plan, which Containers require.
+You need a Cloudflare account on the Workers Paid plan, which Containers require, with [Zero Trust](https://developers.cloudflare.com/cloudflare-one/setup/) turned on (it has a free plan). Cloudflare Access protects the setup and status pages.
 
 ### 1. Deploy the Worker
 
-The project is configured for [`cf`](https://github.com/cloudflare/cf), the Cloudflare CLI, through [`cloudflare.config.ts`](cloudflare.config.ts). `cf` is a dev dependency, so `pnpm cf` runs the pinned version. Deploying builds the container image locally, so Docker must be running.
+There are two ways to do it.
+
+#### With the setup script
+
+Docker must be running, because the deploy builds the container image on your machine.
 
 ```bash
 pnpm install
@@ -69,28 +73,42 @@ pnpm install
 pnpm cf auth login
 ```
 
-Create a secrets file. It is ignored by git. Generate each value with `openssl rand -hex 32`:
-
-- `ADMIN_TOKEN` is the password for the setup and status pages.
-- `ENCRYPTION_KEY` encrypts the GitHub App's private key at rest. Do not change it after setup, or the stored key can no longer be read.
-
 ```bash
-printf 'ADMIN_TOKEN=%s\nENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .cf-actions-secrets
+pnpm setup-worker
 ```
 
-Deploy, uploading the secrets with the first version. Set `CLOUDFLARE_ACCOUNT_ID` if you can reach more than one account:
+The script asks for two things, and pressing Enter accepts the default for both:
 
-```bash
-CLOUDFLARE_ACCOUNT_ID=<account-id> pnpm cf deploy --secrets-file .cf-actions-secrets
-```
+- **The encryption key**, which protects the GitHub App's private key at rest. By default it generates one.
+- **Who can open the setup and status pages**: email addresses, `@domains`, or by default every member of the Cloudflare account.
 
-Later deploys keep the existing secrets, so `pnpm cf deploy` is enough.
+It then deploys the Worker and creates two Access applications: one that protects the whole Worker, and one that lets GitHub reach `/webhook` without signing in. It is safe to run again. It keeps an encryption key and Access applications that already exist. Set `CLOUDFLARE_ACCOUNT_ID` to skip the account question.
 
-To deploy on every push instead, connect the repository with Workers Builds, either in the dashboard or with `cf builds triggers create`, and set its deploy command to `pnpm cf deploy`.
+Later deploys need only `pnpm cf deploy`.
+
+#### With the Deploy to Cloudflare button
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/MattieTK/cf-actions)
+
+Cloudflare copies this repository to your GitHub account, builds the image and deploys it, and deploys again on every push. On the form:
+
+1. Choose **Create private Git repository**.
+2. For `ENCRYPTION_KEY`, paste the output of `openssl rand -hex 32`.
+3. Turn on **Protect with Cloudflare Access**, choose **All traffic**, and add the **Cloudflare account** policy.
+
+Then let GitHub reach the webhook. Either run `pnpm setup-worker --no-deploy --worker <name>` in a copy of the repository, or in **Zero Trust → Access controls → Applications** add a self-hosted application for `<your-worker>.workers.dev/webhook` with a **Bypass** policy that includes **Everyone**. The setup and status pages show a warning until this is done.
+
+#### Other ways to deploy
+
+The project is configured for [`cf`](https://github.com/cloudflare/cf), the Cloudflare CLI, through [`cloudflare.config.ts`](cloudflare.config.ts). `cf` is a dev dependency, so `pnpm cf` runs the pinned version.
+
+To run the Worker under another name, change `name` in `cloudflare.config.ts` before you run the script. A second install in the same account also needs its own container `name`.
+
+If you add a custom domain or route later, run `pnpm setup-worker --no-deploy` again. It opens `/webhook` on custom domains; add routes by hand.
 
 ### 2. Create the GitHub App
 
-Open `https://<your-worker>.workers.dev/setup`. Sign in with any username and your `ADMIN_TOKEN` as the password. Choose your personal account or an organisation, then confirm on GitHub. The Worker stores the new App's credentials and links you to its install page.
+Open `https://<your-worker>.workers.dev/setup` and sign in through Cloudflare Access. Choose your personal account or an organisation, then confirm on GitHub. The Worker stores the new App's credentials and links you to its install page.
 
 The App is private, so only the account that owns it can install it. It asks for the narrowest permissions that work:
 
@@ -152,21 +170,25 @@ Set these in `env` in [`cloudflare.config.ts`](cloudflare.config.ts):
 | `ALLOW_PUBLIC_REPOS` | `false` | Allow jobs from public repositories. Read the security notes first. |
 | `IDLE_TIMEOUT_MINUTES` | `10` | Stop a runner that has not picked up a job after this long. |
 | `MAX_JOB_MINUTES` | `360` | Hard limit on a container's lifetime. |
+| `MAX_RUNNERS_PER_SIZE` | `10` | Most containers of each size to run at once. |
 | `RUNNER_GROUP_ID` | `1` | Runner group for organisation runners. By default the group only serves private repos. |
 
-Concurrency per size is limited by `maxInstances` on each container in `cloudflare.config.ts` (10 by default). When every instance of a size is busy, extra jobs wait in GitHub's queue while the backstop retries their launch. Retries back off from 1 minute to 15 minutes and stop after 3 hours, at which point the status page shows the launch as failed and the job stays queued until GitHub's own 24-hour timeout or until you cancel it.
+When `MAX_RUNNERS_PER_SIZE` containers of a size are running, or Cloudflare cannot start one, extra jobs wait in GitHub's queue while the backstop retries their launch. Retries back off from 1 minute to 15 minutes and stop after 3 hours, at which point the status page shows the launch as failed and the job stays queued until GitHub's own 24-hour timeout or until you cancel it.
 
 ## Security
 
-- Webhooks are verified with the App's secret (HMAC-SHA256). Admin pages use HTTP basic auth with `ADMIN_TOKEN`. Both comparisons run in constant time.
+- Webhooks are verified with the App's secret (HMAC-SHA256). The comparison runs in constant time.
+- The setup and status pages need a Cloudflare Access sign-in, and the Worker refuses them when Access is not in front of it. Anyone your Access policy allows can create GitHub Apps and see job history. Only `/webhook` skips Access, because GitHub cannot sign in.
 - The App's private key and webhook secret are encrypted (AES-GCM) with `ENCRYPTION_KEY` before they are stored. Durable Object storage can be browsed in the Cloudflare dashboard, but Worker secrets cannot.
 - Each job gets a fresh container that is thrown away afterwards, so nothing carries over between jobs.
 - Jobs run with passwordless `sudo` and access to the Docker daemon, like GitHub-hosted runners. Anyone who can push a workflow to an enabled repository can run arbitrary code in your Cloudflare account and use its egress.
 
 ## Updating
 
-- **Runner version.** GitHub refuses runners more than 30 days out of date. The runner updates itself at start-up when it is behind, which makes jobs start more slowly. Bump `RUNNER_VERSION` and `RUNNER_SHA256` in `container/Dockerfile` and redeploy to keep start-up fast.
-- **Deploys and running jobs.** Each container's `rollout.activeGracePeriod` is set so that a deploy does not replace containers that are mid-job. For Worker-only changes, `pnpm cf deploy --containers-rollout=none` skips the image rollout entirely.
+- **Runner version.** GitHub stops giving jobs to old runner versions, and each job shows a warning with the cut-off date beforehand. Bump `RUNNER_VERSION` and `RUNNER_SHA256` in `container/Dockerfile` and redeploy before that date. Afterwards, jobs stay queued and the status page says "runner version too old: redeploy".
+- **Deploys and running jobs.** A deploy does not touch running containers. Each job finishes on the image it started with, and new jobs use the new image.
+- **Upgrading from a version with `ADMIN_TOKEN`.** Cloudflare Access replaces it, so run `pnpm setup-worker` instead of `pnpm cf deploy` for that upgrade. Afterwards you can remove the old secret with `pnpm cf workers secrets delete ADMIN_TOKEN --worker <name>`.
+- **Upgrading from a version with `Runner1Cpu`, `Runner2Cpu` and `Runner4Cpu`.** Those classes are replaced by `JobRunner`, and the deploy deletes them **along with any job still running in them**, so deploy when no jobs are running. The GitHub App, its installations and the job history are kept. Afterwards, list the old container applications with `pnpm cf containers applications list` and delete `cf-actions-runner1cpu`, `cf-actions-runner2cpu` and `cf-actions-runner4cpu` with `pnpm cf containers applications delete <id>`.
 
 ## Tested on Cloudflare
 
@@ -174,19 +196,20 @@ Checked against a live deployment on 12 October 2026, with workflows kept in a s
 
 - **Docker networking.** Services answer on `localhost`, `docker run` and `docker build` reach the internet, a `container:` job reaches a service on `localhost`, buildx works with `driver: docker`, and Docker Compose works with `network_mode: host`. Service hostnames do not resolve, as described in [Docker in jobs](#docker-in-jobs).
 - **JIT labels.** A live runner is registered with `self-hosted`, `Linux`, `X64` and its size label, so jobs that list any of those alongside the size label match.
-- **Rollout grace period.** A deploy that changed the image while two 20-minute jobs were running left both containers in place, and both jobs finished on the old image. New launches moved to the new image about 7 minutes after the deploy. The full 6 hours has not been tested.
 - **Deleting a busy runner.** GitHub refuses with `422` and "Runner … is currently running a job and cannot be deleted", and the job carries on. The idle check relies on this, and treats other 422s (validation errors, rate limiting) as "cannot tell, try again".
 - **Environment approvals.** GitHub sends `queued`, then `waiting`, then `queued` again on approval, all for the same job ID. See [Jobs that wait for an environment approval](#jobs-that-wait-for-an-environment-approval).
 - **Isolation.** Files and Docker images left by one job were not visible to the next, and each job ran under its own kernel boot.
 
+Checked again on 1 January 2027 after the move to `JobRunner` and Cloudflare Access, on an install made with the Deploy to Cloudflare button: the smoke test and the Docker cases pass, all three sizes run jobs, jobs over `MAX_RUNNERS_PER_SIZE` wait and then run, and a deploy leaves a running job alone.
+
 ## Known unknowns
 
-- **Rollout grace period beyond 20 minutes.** That the platform keeps a mid-job container for the full 6-hour `rollout.activeGracePeriod`.
+- **Jobs that are stopped part-way.** A job that passes `MAX_JOB_MINUTES` did not end when its container was asked to stop, so the container was destroyed 5 minutes later. With checks every 2 minutes, that can be up to 7 minutes after the limit. GitHub still showed the job as in progress just afterwards.
 - **Relaunch after a late approval, end to end.** The relaunch logic is unit tested and follows the webhook order observed above, but required reviewers need a paid GitHub plan on private repositories, so it has not yet run on a real approval-gated job.
 
 ## Development
 
-`pnpm test` runs two Vitest projects. The `unit` project tests the pure logic and the docker wrapper in Node. The `workers` project tests the ledger and App registry Durable Objects against real SQLite in the Workers runtime. It uses its own small Wrangler config in `test/workers/`, because the Vitest integration still reads Wrangler configuration. `pnpm typecheck` regenerates the Worker types with `cf workers types` first.
+`pnpm test` runs two Vitest projects. The `unit` project tests the pure logic and the docker wrapper in Node. The `workers` project tests the ledger and App registry Durable Objects against real SQLite in the Workers runtime. Its bindings are set in `vitest.config.ts`. `pnpm typecheck` regenerates the Worker types with `cf workers types` first.
 
 ```bash
 pnpm test

@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          # This tests the runner, so do not depend on the repository's package manager.
+          package-manager-cache: false
       - run: node --version
 
   secrets-and-oidc:

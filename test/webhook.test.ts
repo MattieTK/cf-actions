@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppEnv } from "../src/launch";
 import { handleWebhook } from "../src/webhook";
 
 const SECRET = "webhook-secret";
@@ -16,9 +17,8 @@ function fakeEnv(overrides: Record<string, string> = {}) {
 		getApp: vi.fn(async (appId: number) => (appId === APP_ID ? { appId, webhookSecret: SECRET } : null)),
 	};
 	const runners = new Map<string, { launch: ReturnType<typeof vi.fn>; markAssigned: ReturnType<typeof vi.fn>; cancelIfIdle: ReturnType<typeof vi.fn> }>();
-	const runnerNamespace = (binding: string) => ({
-		getByName: (name: string) => {
-			const key = `${binding}/${name}`;
+	const runnerNamespace = {
+		getByName: (key: string) => {
 			if (!runners.has(key)) {
 				runners.set(key, {
 					launch: vi.fn(async () => "started"),
@@ -28,7 +28,7 @@ function fakeEnv(overrides: Record<string, string> = {}) {
 			}
 			return runners.get(key)!;
 		},
-	});
+	};
 	const env = {
 		ALLOWED_OWNERS: "",
 		ALLOW_PUBLIC_REPOS: "false",
@@ -36,13 +36,13 @@ function fakeEnv(overrides: Record<string, string> = {}) {
 		MAX_JOB_MINUTES: "360",
 		RUNNER_GROUP_ID: "1",
 		...overrides,
-		JOB_LEDGER: { getByName: () => ledger },
-		APP_REGISTRY: { getByName: () => registry },
-		RUNNER_1CPU: runnerNamespace("RUNNER_1CPU"),
-		RUNNER_2CPU: runnerNamespace("RUNNER_2CPU"),
-		RUNNER_4CPU: runnerNamespace("RUNNER_4CPU"),
+		objects: {
+			JobLedger: { getByName: () => ledger },
+			AppRegistry: { getByName: () => registry },
+			JobRunner: runnerNamespace,
+		},
 	};
-	return { env: env as unknown as Env, ledger, registry, runners };
+	return { env: env as unknown as AppEnv, ledger, registry, runners };
 }
 
 function fakeCtx() {
@@ -123,7 +123,7 @@ describe("handleWebhook", () => {
 			repoFullName: "acme/app",
 		};
 		expect(fixture.ledger.recordQueued).toHaveBeenCalledWith(expected, "test", expect.any(Number));
-		expect(fixture.runners.get("RUNNER_2CPU/job-777")!.launch).toHaveBeenCalledWith(expected);
+		expect(fixture.runners.get("job-777")!.launch).toHaveBeenCalledWith(expected);
 	});
 
 	it("ignores jobs for GitHub-hosted runners and public repos", async () => {
@@ -138,14 +138,14 @@ describe("handleWebhook", () => {
 		const event = jobEvent("in_progress", { id: 778, runner_name: "cf-2cpu-777" });
 		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
 		expect(fixture.ledger.recordAssigned).toHaveBeenCalledWith("cf-2cpu-777", 778, "test", Date.parse("2026-10-11T12:00:00Z"));
-		expect(fixture.runners.get("RUNNER_2CPU/job-777")!.markAssigned).toHaveBeenCalled();
+		expect(fixture.runners.get("job-777")!.markAssigned).toHaveBeenCalled();
 	});
 
 	it("traces a relaunched runner (suffixed attempt) back to its job's Durable Object and ledger row", async () => {
 		const event = jobEvent("in_progress", { runner_name: "cf-2cpu-777-2" });
 		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
 		expect(fixture.ledger.recordAssigned).toHaveBeenCalledWith("cf-2cpu-777-2", 777, "test", Date.parse("2026-10-11T12:00:00Z"));
-		expect(fixture.runners.get("RUNNER_2CPU/job-777")!.markAssigned).toHaveBeenCalled();
+		expect(fixture.runners.get("job-777")!.markAssigned).toHaveBeenCalled();
 	});
 
 	it("passes a repeat queued webhook to the job's Runner, which decides whether to relaunch", async () => {
@@ -153,7 +153,7 @@ describe("handleWebhook", () => {
 		await handleWebhook(signedRequest(jobEvent("queued")), fixture.env, context.ctx);
 		await handleWebhook(signedRequest(jobEvent("queued")), fixture.env, context.ctx);
 		await context.settle();
-		expect(fixture.runners.get("RUNNER_2CPU/job-777")!.launch).toHaveBeenCalledTimes(2);
+		expect(fixture.runners.get("job-777")!.launch).toHaveBeenCalledTimes(2);
 	});
 
 	it("frees the launched runner when its job is cancelled before starting", async () => {
@@ -161,7 +161,7 @@ describe("handleWebhook", () => {
 		await handleWebhook(signedRequest(event), fixture.env, context.ctx);
 		await context.settle();
 		expect(fixture.ledger.recordCompleted).toHaveBeenCalledWith(expect.objectContaining({ runnerName: null, jobId: 777 }));
-		expect(fixture.runners.get("RUNNER_2CPU/job-777")!.cancelIfIdle).toHaveBeenCalled();
+		expect(fixture.runners.get("job-777")!.cancelIfIdle).toHaveBeenCalled();
 	});
 
 	it("does not touch runners for jobs we never launched", async () => {
@@ -179,6 +179,6 @@ describe("handleWebhook", () => {
 		expect(fixture.ledger.recordCompleted).toHaveBeenCalledWith(
 			expect.objectContaining({ runnerName: "cf-2cpu-777", conclusion: "success" }),
 		);
-		expect(fixture.runners.get("RUNNER_2CPU/job-777")?.cancelIfIdle ?? vi.fn()).not.toHaveBeenCalled();
+		expect(fixture.runners.get("job-777")?.cancelIfIdle ?? vi.fn()).not.toHaveBeenCalled();
 	});
 });
